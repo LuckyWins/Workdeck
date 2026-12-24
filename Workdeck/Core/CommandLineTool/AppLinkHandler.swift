@@ -189,7 +189,7 @@ final class AppLinkHandler {
     private func macAnswer(_ result: Result<String?, MacsRefusal>) async -> AppLinkResponse {
         switch result {
         case .success(let note): AppLinkResponse(note: note, macs: await macs.report())
-        case .failure(let refusal): AppLinkResponse(error: refusal.text, macs: await macs.report())
+        case .failure(let refusal): AppLinkResponse(error: refusal.text, macs: await macs.report(), isPasswordRefused: refusal.isPasswordRefused ? true : nil)
         }
     }
 

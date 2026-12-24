@@ -9,6 +9,8 @@ nonisolated enum AppLinkError: Error, Equatable {
     /// Another Mac's link is not let in.
     case refused(LinkRefusal)
     case failed(String)
+    /// A Mac to add did not take the name or the password.
+    case passwordRefused(String)
 
     /// What the command says when the app answers `Unknown request.`: it is older than the command, which sends every
     /// request as JSON (settings spec §5.7).
@@ -23,8 +25,15 @@ nonisolated enum AppLinkError: Error, Equatable {
         case .appDidNotStart: "Workdeck didn't start on this Mac. Start it there, then try again."
         case .refused: "Workdeck does not let that Mac in."
         case .failed(AppLink.unknownRequest): Self.olderApp
-        case .failed(let text): text
+        case .failed(let text), .passwordRefused(let text): text
         }
+    }
+
+    /// The app's own; `nil` for an answer without one.
+    init?(_ response: AppLinkResponse) {
+        guard let error = response.error else { return nil }
+        let text = CLIText.sanitized(error)
+        self = response.isPasswordRefused == true ? .passwordRefused(text) : .failed(text)
     }
 }
 
@@ -141,7 +150,7 @@ nonisolated struct AppLinkClient: Sendable {
         guard var response = try? JSONDecoder().decode(AppLinkResponse.self, from: Data(line)) else {
             return .failure(.failed("Workdeck's answer was unreadable."))
         }
-        if let error = response.error { return .failure(.failed(CLIText.sanitized(error))) }
+        if let error = AppLinkError(response) { return .failure(error) }
         if var lid = response.lid {
             lid.notice = lid.notice.map(CLIText.sanitized)
             lid.unavailable = lid.unavailable.map(CLIText.sanitized)

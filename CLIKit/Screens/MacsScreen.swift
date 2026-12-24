@@ -186,6 +186,7 @@ nonisolated enum MacsScreen {
         return ScreenParts.box(title: "Sign in to \(signIn.name)", lines: [
             field("User name  ", CLIText.sanitized(signIn.user), isOn: !signIn.isOnPassword),
             field("Password   ", dots(signIn.password), isOn: signIn.isOnPassword),
+        ] + QuestionBox.wrap([StyledSpan(MacsText.userHint, .dim)], to: max(10, box - 4)) + [
             [StyledSpan("Used once, not saved.", .dim)],
         ], width: box).map { StyledLine([ScreenParts.spaces(1)] + $0.spans) }
     }

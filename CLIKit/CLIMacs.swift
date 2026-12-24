@@ -64,7 +64,10 @@ extension AppLinking {
 private nonisolated extension MacsReport {
     var sanitized: MacsReport {
         func rows(_ rows: [Row]) -> [Row] {
-            rows.map { Row(id: $0.id, name: CLIText.sanitized($0.name), state: CLIText.sanitized($0.state), isConnected: $0.isConnected, since: $0.since) }
+            rows.map {
+                Row(id: $0.id, name: CLIText.sanitized($0.name), shortName: $0.shortName.map(CLIText.sanitized), state: CLIText.sanitized($0.state),
+                    isConnected: $0.isConnected, since: $0.since)
+            }
         }
         var report = self
         (report.visitors, report.macs) = (rows(visitors), rows(macs))
@@ -135,13 +138,15 @@ struct CLIMacs {
         let lists = [(Self.visitorsTitle, report.visitors), (Self.seenTitle, report.macs)]
         let lines: [String]
         if environment.isTerminal {
-            let names = lists.flatMap(\.1).map { CLIText.displayWidth($0.name) }.max() ?? 0
+            /// Either name works for `remove`.
+            func name(_ row: MacsReport.Row) -> String { row.name + (row.shortName.map { " · " + $0 } ?? "") }
+            let names = lists.flatMap(\.1).map { CLIText.displayWidth(name($0)) }.max() ?? 0
             let states = max(12, lists.flatMap(\.1).map { CLIText.displayWidth($0.state) }.max() ?? 0)
             lines = lists.flatMap { title, rows in
                 [title] + (rows.isEmpty ? ["  None."] : rows.map { row in
                     let detail = MacsScreen.detail(row, now: environment.now(), calendar: calendar)
                     return styled(ScreenParts.trimmed([
-                        StyledSpan("  " + CLIText.padded(row.name, to: names + 3)),
+                        StyledSpan("  " + CLIText.padded(name(row), to: names + 3)),
                         StyledSpan(row.state, row.isConnected ? .level(.normal) : .dim),
                         ScreenParts.spaces(states + 2 - CLIText.displayWidth(row.state)), StyledSpan(detail),
                     ]))
@@ -149,7 +154,11 @@ struct CLIMacs {
             }
         } else {
             lines = lists.flatMap { title, rows in
-                rows.map { [title, $0.name, $0.state, MacsScreen.detail($0, now: environment.now(), calendar: calendar)].joined(separator: "\t") }
+                rows.map { row in
+                    // The short name last, so that the others stay where they were.
+                    ([title, row.name, row.state, MacsScreen.detail(row, now: environment.now(), calendar: calendar)] + (row.shortName.map { [$0] } ?? []))
+                        .joined(separator: "\t")
+                }
             }
         }
         return CLIResult(out: lines.map { $0 + "\n" }.joined(), err: "", code: 0)
@@ -187,8 +196,12 @@ struct CLIMacs {
         var answer = await link.addMac(mac)
         if answer == .failure(.failed(AppLink.needsPassword)) {
             if mac.user == nil {
-                say("User name: ")
-                mac.user = questions.line()?.trimmingCharacters(in: .whitespaces)
+                say(MacsText.userHint + "\n")
+                repeat {
+                    if let problem = mac.user.flatMap(MacsText.userProblem) { say(problem + "\n") }
+                    say("User name: ")
+                    mac.user = questions.line()?.trimmingCharacters(in: .whitespaces)
+                } while mac.user.flatMap(MacsText.userProblem) != nil
             }
             guard mac.user?.isEmpty == false else { return failed("Nothing was added.") }
             say(styled([StyledSpan(Self.onlyTrusted, .dim)]) + "\n")
@@ -205,13 +218,14 @@ struct CLIMacs {
 
     // MARK: Removing
 
-    /// Those with exactly this name, else with the only name that is it but for the case.
+    /// Those with exactly this name, their own or the short one here, else with the only name that is it but for the case.
     nonisolated static func matches(_ name: String, in report: MacsReport) -> [MacsReport.Row] {
         let rows = report.visitors + report.macs
-        let exact = rows.filter { $0.name == name }
+        func names(_ row: MacsReport.Row) -> [String] { [row.name] + (row.shortName.map { [$0] } ?? []) }
+        let exact = rows.filter { names($0).contains(name) }
         guard exact.isEmpty else { return exact }
-        let close = rows.filter { $0.name.compare(name, options: .caseInsensitive) == .orderedSame }
-        return Set(close.map(\.name)).count == 1 ? close : []
+        func close(_ row: MacsReport.Row) -> [String] { names(row).filter { $0.compare(name, options: .caseInsensitive) == .orderedSame } }
+        return Set(rows.flatMap(close)).count == 1 ? rows.filter { !close($0).isEmpty } : []
     }
 
     /// What removing it means, as the card and Settings say it.

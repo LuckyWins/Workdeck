@@ -8,6 +8,8 @@ protocol MacAdding: AnyObject {
     func look(_ target: MacTarget) async -> Result<MacLogin, MacAddError>
     func signIn(_ target: MacTarget, user: String, password: String) async -> Result<MacLogin, MacAddError>
     func redeem(_ invitation: MacInvitation) async -> Result<MacLogin, MacAddError>
+    /// The user the SSH configuration has for it; `nil` for none.
+    func configuredUser(of target: MacTarget) async -> String?
     /// Closes the login, also when it fails.
     func add(_ login: MacLogin) async -> Result<AddedMac, MacAddError>
 }
@@ -40,7 +42,8 @@ final class MacLogin {
 nonisolated enum MacAddError: Error, Equatable, Sendable {
     /// None of the user's keys opens it.
     case needsPassword
-    case wrongPassword
+    /// Whom it was tried for: for the screen only.
+    case wrongPassword(user: String)
     case noAnswer
     case notInstalled
     case tooOld
@@ -71,7 +74,7 @@ nonisolated enum MacAddError: Error, Equatable, Sendable {
         switch self {
         // Not told: a name and password are asked for.
         case .needsPassword: ""
-        case .wrongPassword: "\(mac) \(AppLink.wrongPassword)"
+        case .wrongPassword(let user): MacsText.refused(mac, user: user).joined(separator: "\n")
         case .noAnswer: "\(mac) doesn't answer. Is it awake, and on this network or VPN?"
         case .notInstalled: "Workdeck isn't on \(mac). Install it there, then add the Mac again."
         case .tooOld: "Workdeck on \(mac) is too old for this. Update it there first."
@@ -104,10 +107,37 @@ nonisolated enum MacAddError: Error, Equatable, Sendable {
     }
 }
 
+/// By its case alone, as the log has it: whom a password was tried for is for the screen.
+nonisolated extension MacAddError: DescribedByType {
+    var type: String {
+        switch self {
+        case .needsPassword: "needsPassword"
+        case .wrongPassword: "wrongPassword"
+        case .noAnswer: "noAnswer"
+        case .notInstalled: "notInstalled"
+        case .tooOld: "tooOld"
+        case .updateHere: "updateHere"
+        case .invitationEnded: "invitationEnded"
+        case .otherKey: "otherKey"
+        case .unknownKey: "unknownKey"
+        case .differentKey: "differentKey"
+        case .noHostKey: "noHostKey"
+        case .nobodyLoggedIn: "nobodyLoggedIn"
+        case .localNetwork: "localNetwork"
+        case .thisMac: "thisMac"
+        case .alreadyHere: "alreadyHere"
+        case .foundAgain: "foundAgain"
+        case .keysRefused: "keysRefused"
+        case .keyStays: "keyStays"
+        case .failed: "failed"
+        }
+    }
+}
+
 /// An `ssh` with `workdeck remote` at its other end, which says hello, may be asked to pair, answers and leaves.
 struct PairingSSH {
     /// What an `ssh` signs in with, by which its end is read.
-    enum Means { case keys, password, invitation }
+    enum Means { case keys, password(user: String), invitation }
 
     /// For each of the two things it says: Workdeck there may have to start first.
     static let limit: Duration = .seconds(60)
@@ -150,13 +180,13 @@ struct PairingSSH {
     private func error(_ outcome: SSHOutcome) -> MacAddError {
         switch (SSHFailure.read(outcome), means) {
         case (.refusedKey, .keys), (.refusedWithoutKeys, .keys): .needsPassword
-        case (.refusedKey, .password), (.refusedWithoutKeys, .password): .wrongPassword
+        case (.refusedKey, .password(let user)), (.refusedWithoutKeys, .password(let user)): .wrongPassword(user: user)
         case (.refusedKey, .invitation): .invitationEnded
         case (.refusedWithoutKeys, .invitation): .keysRefused
         case (.otherKey, _): .otherKey
         case (.unknownKey, _): .unknownKey
         case (.tooManyTries, .keys): .needsPassword
-        case (.tooManyTries, .password): .wrongPassword
+        case (.tooManyTries, .password(let user)): .wrongPassword(user: user)
         case (.noAnswer, _), (.tooManyTries, _): .noAnswer
         case (.noCommand, _): .notInstalled
         // The words of a `workdeck` from before other Macs.
@@ -228,7 +258,7 @@ final class MacAdder: MacAdding {
     /// `ssh` reads nothing of the user's configuration here, as a program named in it would get the variables that `ssh` asks for
     /// the password with. What it says of the way there is asked before, without them.
     func signIn(_ target: MacTarget, user: String, password: String) async -> Result<MacLogin, MacAddError> {
-        guard SSHAddress.isUser(user) else { return .failure(.wrongPassword) }
+        guard SSHAddress.isUser(user) else { return .failure(.wrongPassword(user: user)) }
         return await told(withFolder { folder in
             guard let way = await self.way(to: target, as: user), let options = options(way.route, folder: folder, withPassword: true),
                   let pipe = try? SSHPassword.makePipe(in: folder) else { return .failure(.failed) }
@@ -240,7 +270,7 @@ final class MacAdder: MacAdding {
             let handing = Task { [clock] in await SSHPassword.handOver(password, through: pipe, clock: clock) }
             defer { handing.cancel() }
             let result = await login(arguments, environment: SSHEnvironment.variables(usersConfiguration: true).merging(answering) { $1 },
-                                     means: .password)
+                                     means: .password(user: user))
             return await signedIn(result, by: way, folder: folder)
         })
     }
@@ -268,6 +298,12 @@ final class MacAdder: MacAdding {
             }
             return .failure(found)
         })
+    }
+
+    /// `ssh` names this Mac's user where the configuration has none.
+    func configuredUser(of target: MacTarget) async -> String? {
+        guard let user = await way(to: target)?.route.user, user != facts.userName, SSHAddress.isUser(user) else { return nil }
+        return user
     }
 
     func add(_ login: MacLogin) async -> Result<AddedMac, MacAddError> {

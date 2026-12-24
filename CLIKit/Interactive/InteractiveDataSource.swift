@@ -37,7 +37,6 @@ struct InteractiveDataSource {
             thresholds: thresholds(environment),
             chatsScanned: false,
             tmux: environment.currentTmux(),
-            userName: environment.userName,
             isSSH: environment.isSSH,
             availableUpdate: availableUpdate(environment)
         )

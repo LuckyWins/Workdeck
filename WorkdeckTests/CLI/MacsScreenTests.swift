@@ -102,6 +102,8 @@ struct MacsScreenTests {
             " ╭─ Sign in to Studio ──────────────────────────────╮",
             " │ User name  sam                                   │",
             " │ Password   ••••••••▍                             │",
+            " │ The short one. `whoami` in Terminal there prints │",
+            " │ it.                                              │",
             " │ Used once, not saved.                            │",
             " ╰──────────────────────────────────────────────────╯",
             "",
@@ -163,14 +165,17 @@ struct MacsScreenTests {
     }
 
     /// Studio's box after a password did not add it: every step is the view's own.
-    @MainActor static func refused(by error: MacAddError = .wrongPassword) async throws -> InteractiveState {
+    @MainActor static func refused(by error: MacAddError = .wrongPassword(user: "sam")) async throws -> InteractiveState {
         let link = FakeAppLinking(timeline: TmuxTimeline(tmux: try FakeTmux()))
         let (runner, listed) = (runner(link, .test()), report(candidates: candidates))
         var (state, renderer) = (state(.report(listed)), FrameRenderer())
-        state.data.userName = "sam"
         InteractiveModel.push(.addMac, &state)
-        for (keys, error) in [([], AppLink.needsPassword), (Array("password").map(TerminalKey.character), error.message("Studio"))] {
-            link.respond = { $0 == .macAdd ? .failure(.failed(error)) : .success(AppLinkResponse(macs: listed)) }
+        state.viewWidth = 58
+        let text = error.message("Studio").replacing("\n", with: " ")
+        let failure = error == .wrongPassword(user: "sam") ? AppLinkError.passwordRefused(text) : .failed(text)
+        let typed = "sam".map(TerminalKey.character) + [.tab] + "password".map(TerminalKey.character)
+        for (keys, error) in [([], .failed(AppLink.needsPassword)), (typed, failure)] {
+            link.respond = { $0 == .macAdd ? .failure(error) : .success(AppLinkResponse(macs: listed)) }
             for effect in (keys + [.enter]).flatMap({ InteractiveModel.handle($0, &state, now: evening) }) {
                 _ = await runner.perform(effect, state: &state, renderer: &renderer)
             }
@@ -181,7 +186,23 @@ struct MacsScreenTests {
     @MainActor @Test func aRefusedPasswordStaysInItsBox() async throws {
         let lines = Self.text(try await Self.refused())
         #expect(lines.contains(" │ Password   ••••••••▍                             │"))
-        #expect(lines.last == " Studio did not accept this name and password.")
+        #expect(lines.suffix(3) == [
+            " Studio did not let “sam” in. Check the name: `whoami` in", " Terminal there prints it. System Settings → General →",
+            " Sharing → Remote Login → ⓘ: this user is allowed.",
+        ])
+    }
+
+    /// The name is asked for first, as nothing is known of it, and one that cannot be a user's goes nowhere.
+    @MainActor @Test func theNameIsAskedFor() {
+        var state = Self.signingIn()
+        state.macs.signIn = MacSignIn(target: "network/studio.local", name: "Studio", user: "")
+        #expect(state.macs.signIn?.isOnPassword == false)
+        #expect(Self.text(state).contains(" │ User name  ▍                                     │"))
+        #expect(press(typed("Sam Rivers") + [.enter], &state).isEmpty)
+        #expect(state.macs.signIn?.isOnPassword == false)
+        #expect(state.message?.plainText.replacing("\n", with: " ") == "A user name has no spaces. It is the short one, like “sam”.")
+        #expect(press([.tab] + typed("password") + [.enter], &state).isEmpty)
+        #expect(state.macs.signIn?.password == "password" && state.macs.signIn?.isOnPassword == false)
     }
 
     /// It is shown as dots: nobody would see that the old one is still before what they type.

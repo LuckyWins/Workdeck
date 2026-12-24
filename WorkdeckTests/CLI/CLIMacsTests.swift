@@ -118,9 +118,12 @@ struct CLIMacsTests {
             return asked % 2 == 1 ? .failure(.failed(AppLink.needsPassword)) : .success(AppLinkResponse(note: "Added Studio.", macs: MacsScreenTests.report()))
         }
         printed.out = ""
-        typist.lines = ["studio.local", "sam", "s3cret"]
+        // One that cannot be a user's name is said so, and nothing is sent.
+        typist.lines = ["studio.local", "Sam Rivers", "sam", "s3cret"]
         #expect(await run(.add).out == "Added Studio.\n")
-        #expect(printed.out == "Invitation or user@host: (not shown)\nUser name: \(CLIMacs.onlyTrusted)\nPassword: (not shown)\n")
+        #expect(printed.out == "Invitation or user@host: (not shown)\nThe short one. `whoami` in Terminal there prints it.\nUser name: "
+            + "A user name has no spaces. It is the short one, like “sam”.\nUser name: \(CLIMacs.onlyTrusted)\nPassword: (not shown)\n")
+        #expect(link.calls.count == 3)
         #expect(link.calls.last?.mac == MacCall(target: "studio.local", user: "sam", password: "s3cret"))
         // A name typed with the address is not asked for again.
         typist.lines = ["sam@studio.local", "s3cret"]
@@ -221,9 +224,34 @@ struct CLIMacsTests {
         #expect(link.calls.map(\.request) == [.macs])
     }
 
+    @Test func aMacsShortNameIsItsNameToo() async throws {
+        var (mini, studio) = (row("Mac mini", isSeen: true), row("Studio", isSeen: true, id: .studio))
+        (mini.shortName, studio.shortName) = ("Attic", "Mac Mini")
+        answer(mini, studio)
+        #expect(await run(.list).out.contains("  Mac mini · Attic    connected"))
+        #expect(await run(.list, isTerminal: false).out.contains("Seen from here\tMac mini\tconnected\t\tAttic\n"))
+        for (name, id) in [("Attic", MacID.mini), ("attic", .mini), ("Mac mini", .mini), ("Mac Mini", .studio), ("studio", .studio)] {
+            typist.lines = ["y"]
+            _ = await run(.remove(name: name))
+            #expect(link.calls.last == AppLinkCall(request: .macRemove, mac: MacCall(id: MacsReport.Row.id(ofSeen: id))), "\(name)")
+        }
+        // One's own name and the other's short one.
+        studio.shortName = "Mac mini"
+        answer(mini, studio)
+        #expect(await run(.remove(name: "Mac mini")).err.hasPrefix("Two Macs are named \"Mac mini\"."))
+        #expect(link.calls.last?.request == .macs)
+        // An older app says no short name.
+        let old = #"{"id":"seen/x","name":"Studio","state":"offline","isConnected":false}"#
+        #expect(try JSONDecoder().decode(MacsReport.Row.self, from: Data(old.utf8)).shortName == nil)
+    }
+
     @Test func namesAreSanitized() async {
         answer(row("Mac\u{1B}]0;x\u{07} mini\u{202E}", isSeen: true))
         #expect(await run(.list).out.contains("Mac]0;x mini   connected"))
+        var named = row("Mac mini", isSeen: true)
+        named.shortName = "At\u{1B}tic"
+        answer(named)
+        #expect(await run(.list).out.contains("Mac mini · Attic"))
         link.answer = .success(AppLinkResponse(note: "Added \u{1B}[2JStudio.", macs: MacsScreenTests.report()))
         typist.lines = ["studio.local"]
         #expect(await run(.add).out == "Added [2JStudio.\n")
@@ -392,25 +420,37 @@ struct CLIMacsTests {
         #expect(!macs.wasCancelled)
     }
 
+    /// As the command gets it: on one line.
+    private static let refused = MacAddError.wrongPassword(user: "sam").message("Studio").replacing("\n", with: " ")
+
+    /// The mark is beside the text, which a command that does not know of it shows as it is.
+    @Test func aRefusedPasswordIsKnownByItsMark() throws {
+        struct Older: Decodable { var error: String? }
+        let answer = try JSONEncoder().encode(AppLinkResponse(error: Self.refused, isPasswordRefused: true))
+        #expect(try JSONDecoder().decode(Older.self, from: answer).error == Self.refused)
+        #expect(AppLinkError(try JSONDecoder().decode(AppLinkResponse.self, from: answer)) == .passwordRefused(Self.refused))
+        #expect(AppLinkError.passwordRefused(Self.refused).message == Self.refused)
+        // From an older app, or of another kind.
+        #expect(AppLinkError(try JSONDecoder().decode(AppLinkResponse.self, from: Data(#"{"error":"No."}"#.utf8))) == .failed("No."))
+        #expect(AppLinkError(AppLinkResponse()) == nil)
+    }
+
     @Test func theViewAsksForThePasswordThenShowsTheMac() async {
-        var environment = environment
-        environment.userName = "sam"
         let runner = MacsScreenTests.runner(link, environment)
         var state = MacsScreenTests.state(.report(MacsScreenTests.report(candidates: MacsScreenTests.candidates)))
-        state.data.userName = "sam"
         InteractiveModel.push(.addMac, &state)
         var renderer = FrameRenderer()
         link.answer = .failure(.failed(AppLink.needsPassword))
         await runner.perform(.addMac(MacToAdd(target: "network/studio.local", name: "Studio")), state: &state, renderer: &renderer)
-        #expect(state.macs.signIn == MacSignIn(target: "network/studio.local", name: "Studio", user: "sam"))
+        #expect(state.macs.signIn == MacSignIn(target: "network/studio.local", name: "Studio", user: ""))
         #expect(state.message == nil)
         let mac = MacToAdd(target: "network/studio.local", name: "Studio", user: "sam", password: "s3cret")
-        link.answer = .failure(.failed("Studio did not accept this name and password."))
+        link.answer = .failure(.passwordRefused(Self.refused))
         state.macs.signIn?.password = ""
         await runner.perform(.addMac(mac), state: &state, renderer: &renderer)
-        #expect(state.message?.plainText == "Studio did not accept this name and password.")
+        #expect(state.message?.plainText.replacing("\n", with: " ") == Self.refused)
         // What was typed stays, the password too.
-        #expect(state.macs.signIn?.password == "s3cret" && state.screen == .addMac)
+        #expect(state.macs.signIn?.password == "s3cret" && state.macs.signIn?.isRefused == true && state.screen == .addMac)
         #expect(!"\(state)".contains("s3cret"))
         var left = state
         for _ in 0..<2 { _ = InteractiveModel.handle(.escape, &left, now: MacsScreenTests.evening) }

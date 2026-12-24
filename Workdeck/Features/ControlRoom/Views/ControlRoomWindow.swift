@@ -267,11 +267,13 @@ private struct ControlRoomCardLayer: View {
         if let dialog = grid.dialogs.open {
             let opening = grid.dialogs.openings
             drawing.card(dialog, grid.dialogs)
-                .id(opening)
                 .environment(\.controlRoomCardHost, ControlRoomCardHost(
                     onTakeKeyboard: grid.cardTookKeyboard,
                     onActions: { [dialogs = grid.dialogs] in dialogs.cardActions($0, opening: opening) }
                 ))
+                // Outside the host: a card another one takes the place of is drawn once more, and with that one's host
+                // its Return would answer there, so a Return in a new Add a Mac card would start the chat under it.
+                .id(opening)
         } else if let content = ControlRoomCloseCard.content(
             confirmation: grid.closeConfirmation, failed: grid.closeFailed, notContinued: grid.continueFailure, chats: controlRoom.tmuxChats
         ) {

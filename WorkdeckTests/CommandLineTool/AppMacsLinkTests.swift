@@ -61,6 +61,8 @@ struct AppMacsLinkTests {
             return addRefusal.map { .failure($0) } ?? .success(login.mac)
         }
 
+        func configuredUser(of target: MacTarget) async -> String? { nil }
+
         private func login(_ call: String) -> Result<MacLogin, MacAddError> {
             asked.append(call)
             whileLooking()
@@ -141,11 +143,13 @@ struct AppMacsLinkTests {
     }
 
     @Test func thePasswordIsInNoAnswerOrLog() async throws {
-        adder.refusals = [.wrongPassword]
+        adder.refusals = [.wrongPassword(user: "sam")]
         let call = AppLinkCall(request: .macAdd, mac: MacCall(target: "sam@studio.local", user: "sam", password: Self.secret))
         let answers = [await handler(link()).response(to: try line(.macAdd, call.mac)), await handler(link()).response(to: try line(.macAdd, call.mac))]
         #expect(adder.asked == ["sam \(Self.secret)", "sam \(Self.secret)", "add"])
-        #expect(answers.map(\.error) == ["studio.local did not accept this name and password.", nil])
+        #expect(answers.map(\.error) == [MacAddError.wrongPassword(user: "sam").message("studio.local"), nil])
+        // The command's mark; one from before it has the text.
+        #expect(answers.map(\.isPasswordRefused) == [true, nil])
         #expect(answers[1].note == "Added Studio.")
         for answer in answers { #expect(!String(decoding: try JSONEncoder().encode(answer), as: UTF8.self).contains("s3cret")) }
         #expect(AppLinkHandler.logDescription(of: call) == "request mac-add")
@@ -281,6 +285,25 @@ struct AppMacsLinkTests {
         #expect(adder.asked == ["redeem \(MacID.mini.text)", "look address"])
     }
 
+    /// From any command, an older one too: the name is told to be none, and the password goes nowhere.
+    @Test func aNameThatIsNoneSendsNothing() async throws {
+        let problem = "A user name has no spaces. It is the short one, like “sam”."
+        #expect(await link().add("studio.local", user: "Sam Rivers", password: Self.secret) == .failure(MacsRefusal(text: problem)))
+        #expect(await link().add("studio.local", user: nil, password: Self.secret) == .failure(MacsRefusal(text: AppLink.needsPassword)))
+        #expect(adder.asked.isEmpty)
+    }
+
+    /// One that sees this Mac too is called the same in both lists.
+    @Test func aMacInBothListsHasItsShortNameInBoth() async throws {
+        try keys.add(.studio, name: "Studio", key: SSHKeyPair().publicKey)
+        try macs.add(.made("Studio", id: .studio))
+        defer { macs.stop() }
+        #expect(await link().report().macs.map(\.shortName) == [nil])
+        macs.rename(.studio, to: "Attic")
+        let report = await link().report()
+        #expect((report.visitors + report.macs).map(\.shortName) == ["Attic", "Attic"])
+    }
+
     @Test func lookingStopsByItself() async throws {
         let link = link()
         let handler = handler(link)
@@ -320,7 +343,7 @@ struct AppMacsLinkTests {
         let report = await link().report()
         #expect(report.visitors == [MacsReport.Row(id: "visitor/" + MacID.mini.text, name: "MacBook Pro", state: "offline", isConnected: false)])
         #expect(report.macs.map(\.id) == ["seen/" + MacID.studio.text])
-        #expect(report.macs.map(\.name) == ["Office mini"])
+        #expect(report.macs.map(\.name) == ["Office mini"] && report.macs.map(\.shortName) == ["Attic"] && report.visitors.map(\.shortName) == [nil])
         #expect(try link().remove(visitor: .mini).get() == nil)
         // It never connected, so its key could not be taken out there.
         #expect(try await link().remove(seen: .studio).get() == MacsReport.keyStays("Office mini"))

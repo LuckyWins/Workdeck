@@ -211,10 +211,11 @@ struct ControlRoomSetupCard: View {
     }
 }
 
-/// A row of the setup card: whether it is done, what it is and how it stands, and the button that does it.
-private struct ControlRoomSetupStep: View {
+/// A row of the setup card, and of what an added Mac has: whether it is done, what it is and how it stands, and the button that does it.
+struct ControlRoomSetupStep: View {
     let title: String
-    let note: Text
+    /// `nil` for a title that says it all.
+    let note: Text?
     let step: SetupStep
     /// `nil` when there is nothing to press.
     var button: String?
@@ -233,7 +234,7 @@ private struct ControlRoomSetupStep: View {
                     Text(verbatim: title)
                         .font(.system(size: 13.5, weight: .bold))
                         .foregroundStyle(Color(nsColor: Metrics.text))
-                    note
+                    note?
                         .font(.system(size: 12))
                         .lineSpacing(Card.lineSpacing(size: 12, height: 1.4))
                         .foregroundStyle(Color(nsColor: Metrics.note))

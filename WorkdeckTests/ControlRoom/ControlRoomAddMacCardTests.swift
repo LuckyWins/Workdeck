@@ -71,15 +71,22 @@ struct ControlRoomAddMacCardTests {
 
     /// From the pick to the added Mac, by keys and by a click: the password goes where it does not show.
     @Test func returnAdds() async throws {
+        macs.addsForReal()
+        defer { macs.controller.stop() }
         try await cards.showWindow { window, _, grid in
             let model = try await open(grid, in: window)
             macs.adder.refusals = [.needsPassword]
             Views.click(try #require(Cards.stop("Mac mini", in: window)), in: window)
-            await Views.expectSoon("the password did not take the keyboard") { Self.hasKeyboard(Self.password(in: window), in: window) }
+            let user = { Cards.field(ControlRoomText.addMacUser, in: window) }
+            await Views.expectSoon("the name did not take the keyboard") { Self.hasKeyboard(user(), in: window) }
+            #expect(user()?.stringValue == "" && user()?.placeholderAttributedString?.string ?? user()?.placeholderString == "sam")
             #expect(Cards.stop("Mac mini", in: window)?.accessibilityValue() as? Int == 1)
             // Nothing to add with yet.
             Cards.return(in: window)
             #expect(!model.isAdding && macs.adder.calls.count == 1)
+            for character in "sam" { Cards.type(character, in: window) }
+            Cards.return(in: window)
+            await Views.expectSoon("the password did not take the keyboard") { Self.hasKeyboard(Self.password(in: window), in: window) }
             for character in "hunter2" { Cards.type(character, in: window) }
             #expect(model.password == "hunter2" && model.line.isEmpty)
             let gate = TestGate()
@@ -89,7 +96,14 @@ struct ControlRoomAddMacCardTests {
             #expect(model.isAdding)
             await Views.expectSoon { Self.password(in: window)?.isEnabled == false }
             gate.open()
+            // The card stays for the Mac's name, with the keyboard in it.
+            await Views.expectSoon("no last step") { Self.hasKeyboard(Cards.field(ControlRoomText.renameMacField, in: window), in: window) }
+            #expect(grid.dialogs.open != nil && Self.password(in: window) == nil)
+            (window.firstResponder as? NSTextView)?.selectAll(nil)
+            for character in "Attic" { Cards.type(character, in: window) }
+            Cards.return(in: window)
             await Views.expectSoon("the card did not close") { grid.dialogs.open == nil }
+            #expect(macs.controller.macs.map(\.name) == ["Attic"])
             #expect(macs.adder.calls.suffix(2) == [
                 .signIn(.found(name: "Mac mini", address: SSHAddress("mac-mini.local")!), user: "sam", password: "hunter2"), .add(.mini),
             ])
@@ -101,7 +115,7 @@ struct ControlRoomAddMacCardTests {
     @Test func returnLooksForWhatWasTyped() async throws {
         try await cards.showWindow { window, _, grid in
             let model = try await open(grid, in: window)
-            macs.adder.refusals = [.needsPassword, .wrongPassword]
+            macs.adder.refusals = [.needsPassword, .wrongPassword(user: "kim")]
             for character in "kim@10.0.0.2" { Cards.type(character, in: window) }
             Cards.return(in: window)
             await Views.expectSoon { model.way == .password("10.0.0.2") }
@@ -112,7 +126,7 @@ struct ControlRoomAddMacCardTests {
             await Views.expectSoon { Self.hasKeyboard(Self.password(in: window), in: window) }
             for character in "hunter1" { Cards.type(character, in: window) }
             Cards.return(in: window)
-            await Views.expectSoon { model.error == .wrongPassword }
+            await Views.expectSoon { model.error == .wrongPassword(user: "kim") }
             await Views.expectSoon { Self.hasKeyboard(Self.password(in: window), in: window) }
             #expect(Self.password(in: window)?.stringValue == "hunter1" && grid.dialogs.open != nil)
             #expect(Cards.field(ControlRoomText.addMacUser, in: window)?.stringValue == "kim")
@@ -125,6 +139,8 @@ struct ControlRoomAddMacCardTests {
             _ = try await open(grid, in: window)
             macs.adder.refusals = [.needsPassword]
             Views.click(try #require(Cards.stop("Mac mini", in: window)), in: window)
+            await Views.expectSoon { Self.hasKeyboard(Cards.field(ControlRoomText.addMacUser, in: window), in: window) }
+            Cards.tab(in: window)
             await Views.expectSoon { Self.hasKeyboard(Self.password(in: window), in: window) }
             for character in "hunter2" { Cards.type(character, in: window) }
             let field = try #require(Self.password(in: window))
@@ -163,8 +179,8 @@ struct ControlRoomAddMacCardTests {
             }
             Cards.type(" ", in: window)
             #expect(model.picked == ControlRoomMacsFixture.office)
-            await Views.expectSoon { Self.hasKeyboard(Self.password(in: window), in: window) }
-            Cards.tab(in: window)
+            await Views.expectSoon { Self.hasKeyboard(Cards.field(ControlRoomText.addMacUser, in: window), in: window) }
+            for _ in 0..<2 { Cards.tab(in: window) }
             #expect((window.firstResponder as? ControlRoomCardStop.Stop)?.accessibilityLabel()?.hasPrefix("Mac mini") == true)
             for field in [ControlRoomText.addMacPassword, ControlRoomText.addMacUser, ControlRoomText.addMacPlaceholder] {
                 Cards.tab(.shift, in: window)
@@ -178,13 +194,15 @@ struct ControlRoomAddMacCardTests {
     @Test func thePasswordIsOnlyDots() async throws {
         try await showCard { window, model, _ in
             macs.adder.refusals = [.needsPassword]
+            macs.adder.configuredUser = "sam"
             model.picked = ControlRoomMacsFixture.mini
+            // The name is there, so the password is next.
             await Views.expectSoon { Self.hasKeyboard(Self.password(in: window), in: window) }
             let field = try #require(Self.password(in: window))
             let editor = try #require(field.currentEditor() as? NSTextView)
             editor.insertText("hunter2", replacementRange: NSRange(location: 0, length: 0))
             #expect(model.password == "hunter2")
-            #expect(field.accessibilityLabel() == "Password" && (field.accessibilityValue() ?? "").isEmpty && field.accessibilityNumberOfCharacters() == 0)
+            #expect(field.accessibilityLabel() == "Password on that Mac" && (field.accessibilityValue() ?? "").isEmpty && field.accessibilityNumberOfCharacters() == 0)
             #expect(!editor.allowsUndo)
             #expect(try !Cards.lines(in: window).contains { $0.text.contains("hunter") })
         }
@@ -212,6 +230,48 @@ struct ControlRoomAddMacCardTests {
             macs.adder.refusals = [.updateHere]
             Views.click(try #require(Cards.stop("Studio", in: window)), in: window)
             await Views.expectSoon { heard.said.last == "Workdeck on this Mac is too old for this. Update it first." }
+        }
+    }
+
+    /// Whom it tried and the two usual reasons, in one place, and the button that tries again.
+    @Test func aRefusalNamesTheUser() async throws {
+        try await showCard { window, model, heard in
+            macs.adder.refusals = [.needsPassword, .wrongPassword(user: "sam")]
+            model.picked = ControlRoomMacsFixture.mini
+            await Views.expectSoon { Self.password(in: window) != nil }
+            (model.user, model.password) = ("sam", "hunter2")
+            #expect(await !model.add())
+            await Views.expectSoon { heard.said.last == MacAddError.wrongPassword(user: "sam").message("Mac mini") }
+            await Views.expectSoon("\(try Cards.lines(inTheCardOf: window).map(\.text))") {
+                let text = (try? Cards.lines(inPiecesOfTheCardOf: window).map(\.text).joined(separator: " ")) ?? ""
+                return ["did not let", "Remote Login", "Try Again"].allSatisfy(text.contains)
+            }
+        }
+    }
+
+    /// Before anything is picked: what to do on the other Mac. After: its short name and what is missing there.
+    @Test func theCardTellsTheWay() async throws {
+        macs.addsForReal()
+        defer { macs.controller.stop() }
+        try await showCard { window, model, heard in
+            let first = try Cards.lines(inPiecesOfTheCardOf: window).map(\.text).joined(separator: " ")
+            #expect(first.contains("On the other Mac") && first.contains("1. Open Workdeck") && first.contains("2. Turn on Remote Login"), "\(first)")
+            model.picked = ControlRoomMacsFixture.mini
+            await Views.expectSoon { model.canAdd }
+            #expect(await model.add())
+            await Views.expectSoon { heard.said.last == "Mac mini is added" }
+            await macs.says(hooks: false, tmux: true)
+            await Views.expectSoon("\(try Cards.lines(inTheCardOf: window).map(\.text))") {
+                let text = (try? Cards.lines(inPiecesOfTheCardOf: window).map(\.text).joined(separator: " ")) ?? ""
+                return ["Mac mini is added", "Short name", "Session hooks are off there", "Done"].allSatisfy(text.contains)
+            }
+            // Connected there while the card shows.
+            await macs.says(hooks: true, tmux: true)
+            #expect(await yields { macs.clock.left.contains(OtherMacs.pause) })
+            macs.clock.advance(by: OtherMacs.pause)
+            await Views.expectSoon("the card did not follow") {
+                ((try? Cards.lines(inPiecesOfTheCardOf: window)) ?? []).contains { $0.shows("Its chats are in the list.") }
+            }
         }
     }
 
@@ -244,7 +304,7 @@ struct ControlRoomAddMacCardTests {
             macs.adder.refusals = [.needsPassword, .noAnswer]
             model.picked = ControlRoomMacsFixture.mini
             await Views.expectSoon { Self.password(in: window) != nil }
-            model.password = "hunter2"
+            (model.user, model.password) = ("sam", "hunter2")
             #expect(await !model.add())
             await Views.expectSoon { Cards.stop(ControlRoomText.addMacTryAgain, in: window) != nil }
             await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }

@@ -423,8 +423,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// What Control Room shows of them, and adds and removes them with (other Macs spec §5, §6).
     private var controlRoomMacs: ControlRoomMacs {
         let adding = AddMacSources(
-            finder: macFinder, adder: macAdder, added: { [macsStore] in macsStore.macs }, isCommandLooking: { [macsLink] in macsLink.isLooking },
-            userName: SystemMacFacts().userName)
+            finder: macFinder, adder: macAdder, macs: macs, added: { [macsStore] in macsStore.macs },
+            isCommandLooking: { [macsLink] in macsLink.isLooking })
         return ControlRoomMacs(controller: macs, adding: adding, openMacsSettings: { [unowned self] in openMacsSettings() })
     }
 

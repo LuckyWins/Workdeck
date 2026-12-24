@@ -116,20 +116,39 @@ final class MacAdderTests {
     @Test func aWrongPasswordIsSaid() async {
         ssh.doors = ["mac-mini.local": .mac(hello())]
         ssh.questions = ["(sam@mac-mini.local) Password:", "sam@mac-mini.local's password: "]
-        #expect(await error(adder().signIn(mini, user: "sam", password: "secret")) == .wrongPassword)
+        #expect(await error(adder().signIn(mini, user: "sam", password: "secret")) == .wrongPassword(user: "sam"))
         // The second one is not waited for.
         #expect(ssh.given == ["secret", nil])
         // No name of a user: nothing is sent.
-        #expect(await error(adder().signIn(mini, user: "-oProxyCommand=id", password: "s3cret")) == .wrongPassword)
+        #expect(await error(adder().signIn(mini, user: "-oProxyCommand=id", password: "s3cret")) == .wrongPassword(user: "-oProxyCommand=id"))
         #expect(ssh.logins.count == 1)
         #expect(files.isEmpty)
+    }
+
+    /// The user's configuration has one for that Mac; `ssh` names this Mac's where it has none.
+    @Test func whomTheConfigurationHasThere() async {
+        ssh.routes["office-mini"] = "hostname 10.0.0.9\nport 22\nuser kim\n"
+        #expect(await adder().configuredUser(of: .configHost("office-mini")) == "kim")
+        ssh.routes["office-mini"] = "hostname 10.0.0.9\nport 22\nuser \(Facts().userName)\n"
+        #expect(await adder().configuredUser(of: .configHost("office-mini")) == nil)
+        #expect(await adder().configuredUser(of: .configHost("nowhere")) == nil)
+        #expect(ssh.logins.isEmpty)
+    }
+
+    /// The log has the error as it describes itself.
+    @Test func theNameIsInNoDescription() {
+        let error = MacAddError.wrongPassword(user: "kimberly")
+        var shown = "\(error) \(String(reflecting: error)) "
+        dump(error, to: &shown)
+        #expect(!shown.contains("kimberly") && String(describing: error) == "wrongPassword")
+        #expect(String(describing: MacAddError.noAnswer) == "noAnswer" && String(describing: MacAddError.keyStays) == "keyStays")
     }
 
     /// The password was right, and it was not enough.
     @Test func aSecondFactorIsNotAnswered() async {
         ssh.doors = ["mac-mini.local": .refusedKey]
         ssh.questions = ["(sam@mac-mini.local) Password:", "(sam@mac-mini.local) Verification code: "]
-        #expect(await error(adder().signIn(mini, user: "sam", password: "s3cret")) == .wrongPassword)
+        #expect(await error(adder().signIn(mini, user: "sam", password: "s3cret")) == .wrongPassword(user: "sam"))
         #expect(ssh.given == ["s3cret", nil])
     }
 
@@ -324,7 +343,7 @@ final class MacAdderTests {
     @Test func afterTooManyKeysAPasswordIsAsked() async {
         ssh.doors = ["mac-mini.local": .ends(255, errors: "Received disconnect from 10.0.0.2 port 22:2: Too many authentication failures\r\n")]
         #expect(await error(adder().look(mini)) == .needsPassword)
-        #expect(await error(adder().signIn(mini, user: "sam", password: "s3cret")) == .wrongPassword)
+        #expect(await error(adder().signIn(mini, user: "sam", password: "s3cret")) == .wrongPassword(user: "sam"))
     }
 
     @Test func aTypedUserAndPortAreUsed() async throws {
@@ -418,7 +437,7 @@ final class MacAdderTests {
     @Test func aMacThatTakesOnlyPasswordsIsNotAway() async {
         ssh.doors = ["mac-mini.local": .ends(255, errors: "sam@mac-mini.local: Permission denied (password,keyboard-interactive).\r\n")]
         #expect(await error(adder().look(mini)) == .needsPassword)
-        #expect(await error(adder().signIn(mini, user: "sam", password: "secret")) == .wrongPassword)
+        #expect(await error(adder().signIn(mini, user: "sam", password: "secret")) == .wrongPassword(user: "sam"))
         #expect(await error(adder().redeem(invitation("mac-mini.local", "10.0.0.2"))) == .keysRefused)
         #expect(ssh.logins.count == 3)
     }
@@ -798,7 +817,11 @@ final class MacAdderTests {
 
     @Test func messagesReadAsWritten() {
         for (error, text) in [
-            (MacAddError.wrongPassword, "Mac mini did not accept this name and password."),
+            (MacAddError.wrongPassword(user: "sam"), """
+                Mac mini did not let “sam” in.
+                Check the name: `whoami` in Terminal there prints it.
+                System Settings → General → Sharing → Remote Login → ⓘ: this user is allowed.
+                """),
             (.noAnswer, "Mac mini doesn't answer. Is it awake, and on this network or VPN?"),
             (.notInstalled, "Workdeck isn't on Mac mini. Install it there, then add the Mac again."),
             (.tooOld, "Workdeck on Mac mini is too old for this. Update it there first."),

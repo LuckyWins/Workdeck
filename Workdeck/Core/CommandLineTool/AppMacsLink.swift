@@ -3,6 +3,8 @@ import Foundation
 /// Why nothing was done, as the command shows it.
 struct MacsRefusal: Error, Equatable {
     var text: String
+    /// A Mac to add did not take the name or the password.
+    var isPasswordRefused = false
 }
 
 /// Other Macs as the command shows, adds and removes them (other Macs spec §5).
@@ -63,25 +65,27 @@ final class AppMacsLink: MacsControlling {
             refreshedAt = now()
             await visitors.refresh()
         }
+        // One that sees this Mac too is called the same in both lists.
+        let short = Dictionary(macs.macs.filter { $0.name != $0.fullName }.map { ($0.id, $0.name) }) { first, _ in first }
         return MacsReport(
             visitors: visitors.visitors.map { visitor in
                 let status = visitor.connectedSince.map { MacStatus.connected(since: $0) } ?? .offline(.noAnswer, since: visitor.lastSeen)
-                return row(MacsReport.Row.id(ofVisitor: visitor.id), visitor.name, status)
+                return row(MacsReport.Row.id(ofVisitor: visitor.id), visitor.name, short[visitor.id], status)
             },
-            macs: macs.macs.map { row(MacsReport.Row.id(ofSeen: $0.id), $0.fullName, $0.status) },
+            macs: macs.macs.map { row(MacsReport.Row.id(ofSeen: $0.id), $0.fullName, short[$0.id], $0.status) },
             invitation: visitors.invitation.map { MacsReport.Invitation(text: $0.text, until: $0.until) },
             isRemoteLoginOn: visitors.isRemoteLoginOn,
             candidates: isLooking ? finder.candidates : [])
     }
 
-    private func row(_ id: String, _ name: String, _ status: MacStatus) -> MacsReport.Row {
+    private func row(_ id: String, _ name: String, _ shortName: String?, _ status: MacStatus) -> MacsReport.Row {
         // The time goes by itself: the view and the command say it each in their own way.
         let (state, isConnected, since): (MacStatus, Bool, Date?) = switch status {
         case .connected(let since): (status, true, since)
         case .offline(.noAnswer, let since): (.offline(.noAnswer, since: nil), false, since)
         default: (status, false, nil)
         }
-        return MacsReport.Row(id: id, name: name, state: MacsText.state(state, now: now()), isConnected: isConnected, since: since)
+        return MacsReport.Row(id: id, name: name, shortName: shortName, state: MacsText.state(state, now: now()), isConnected: isConnected, since: since)
     }
 
     func invite() async -> Result<String?, MacsRefusal> {
@@ -112,6 +116,7 @@ final class AppMacsLink: MacsControlling {
     func add(_ target: String, user: String?, password: String?) async -> Result<String?, MacsRefusal> {
         let line = MacLine(target)
         if case .unusable(let text) = line { return .failure(MacsRefusal(text: text)) }
+        if password != nil, let problem = user.flatMap(MacsText.userProblem) { return .failure(MacsRefusal(text: problem)) }
         adding += 1
         finder.start(leavingOut: added())
         defer {
@@ -137,7 +142,9 @@ final class AppMacsLink: MacsControlling {
         }
         switch login {
         case .failure(.needsPassword): return .failure(MacsRefusal(text: AppLink.needsPassword))
-        case .failure(let error): return .failure(MacsRefusal(text: text(error, of: name)))
+        case .failure(let error):
+            let isPasswordRefused = if case .wrongPassword = error { true } else { false }
+            return .failure(MacsRefusal(text: text(error, of: name), isPasswordRefused: isPasswordRefused))
         case .success(let login):
             // The command went away: nothing was changed there yet.
             guard !Task.isCancelled else {
@@ -155,7 +162,8 @@ final class AppMacsLink: MacsControlling {
 
     private func signIn(_ target: MacTarget, user: String?, password: String?) async -> Result<MacLogin, MacAddError> {
         guard let password else { return await adder.look(target) }
-        return await adder.signIn(target, user: user ?? "", password: password)
+        guard let user, !user.allSatisfy(\.isWhitespace) else { return .failure(.needsPassword) }
+        return await adder.signIn(target, user: user, password: password)
     }
 
     private func shownName(_ mac: AddedMac) -> String {

@@ -6,6 +6,8 @@ nonisolated struct MacsReport: Codable, Equatable, Sendable {
         /// In which list it is and the Mac's ID: two Macs that see each other are in both.
         var id: String
         var name: String
+        /// The one it has here, where it is another; `nil` too from an app before 1.5.2.
+        var shortName: String?
         /// Without a time.
         var state: String
         var isConnected: Bool

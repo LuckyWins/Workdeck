@@ -31,6 +31,23 @@ nonisolated enum MacsText {
         "Workdeck's chats need someone logged in at \(mac)'s screen (or automatic login)."
     }
 
+    // MARK: The user's name on a Mac to add. What is in ` is a command.
+
+    static let userHint = "The short one. `whoami` in Terminal there prints it."
+
+    /// Why this can be no user's name; `nil` when it may be one, and when nothing was typed.
+    static func userProblem(_ typed: String) -> String? {
+        let name = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !SSHAddress.isUser(name) else { return nil }
+        return (name.contains(where: \.isWhitespace) ? "A user name has no spaces." : "This is not a user name.") + " It is the short one, like “sam”."
+    }
+
+    /// The Mac refused the name or the password: whom it was tried for, then the two usual reasons.
+    static func refused(_ mac: String, user: String) -> [String] {
+        ["\(mac) did not let “\(user)” in.", "Check the name: `whoami` in Terminal there prints it.",
+         "System Settings → General → Sharing → Remote Login → ⓘ: this user is allowed."]
+    }
+
     static func removeVisitorTitle(_ name: String) -> String { "Remove \(name)?" }
     static func removeVisitorMessage(_ name: String) -> String { "\(name) will no longer see this Mac's chats." }
 

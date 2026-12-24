@@ -279,6 +279,10 @@ struct ControlRoomMacRowsTests {
                     adding.picked = ControlRoomMacsFixture.mini
                     await Views.expectSoon { adding.canAdd }
                     Cards.return(in: window)
+                    // Its last step first.
+                    await Views.expectSoon { if case .added = adding.step { true } else { false } }
+                    #expect(!isBack())
+                    Cards.return(in: window)
                 }
                 await Views.expectSoon("\(way) lost the card") { isBack() }
                 #expect(!macs.isLooking)

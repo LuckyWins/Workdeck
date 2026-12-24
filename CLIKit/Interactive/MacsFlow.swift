@@ -109,7 +109,12 @@ extension InteractiveModel {
         case .character(let character): signIn.user.append(character)
         case .enter:
             let user = signIn.user.trimmingCharacters(in: .whitespaces)
-            guard !user.isEmpty else { signIn.isOnPassword = false; break }
+            let problem = MacsText.userProblem(user)
+            guard !user.isEmpty, problem == nil else {
+                signIn.isOnPassword = false
+                if let problem { state.message = MacsScreen.message(problem, .error, width: state.viewWidth) }
+                break
+            }
             guard signIn.isOnPassword, !signIn.password.isEmpty else { signIn.isOnPassword = true; break }
             let mac = MacToAdd(target: signIn.target, name: signIn.name, user: user, password: signIn.password)
             // From here on only the effect has it, which gives it back when the Mac does not take it.
@@ -155,7 +160,7 @@ extension EffectRunner {
         let answer = await appLink.addMac(mac)
         if answer == .failure(.failed(AppLink.needsPassword)) {
             state.message = nil
-            state.macs.signIn = MacSignIn(target: mac.target, name: mac.name, user: mac.user ?? state.data.userName)
+            state.macs.signIn = MacSignIn(target: mac.target, name: mac.name, user: mac.user ?? "")
             return
         }
         if case .success = answer {
@@ -163,7 +168,7 @@ extension EffectRunner {
             if state.screen == .addMac { InteractiveModel.pop(&state) }
         } else if case .failure(let error) = answer, let password = mac.password {
             state.macs.signIn?.password = password
-            state.macs.signIn?.isRefused = error.message.hasSuffix(AppLink.wrongPassword)
+            state.macs.signIn?.isRefused = if case .passwordRefused = error { true } else { false }
         }
         await finishMacs(answer, state: &state)
     }

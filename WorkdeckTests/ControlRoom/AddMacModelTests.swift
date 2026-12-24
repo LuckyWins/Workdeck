@@ -44,7 +44,8 @@ struct AddMacModelTests {
         answer.open()
         #expect(await yields { model.way == .password("Mac mini") })
         #expect(adder.calls == [.look(Self.found("Mac mini", "mac-mini.local"))])
-        #expect(model.user == "sam" && !model.canAdd && model.error == nil)
+        // This Mac's user is most often not the one there.
+        #expect(model.user == "" && !model.canAdd && model.error == nil)
 
         adder.through = "gate.example.com"
         model.picked = ControlRoomMacsFixture.office
@@ -79,7 +80,7 @@ struct AddMacModelTests {
         (model.user, model.password) = ("kim", "hunter2")
         model.picked = ControlRoomMacsFixture.studio
         #expect(await yields { model.way == .password("Studio") })
-        #expect(model.password.isEmpty && model.user == "sam")
+        #expect(model.password.isEmpty && model.user == "")
     }
 
     /// It went to sleep, or its row is gone for another reason.
@@ -88,6 +89,8 @@ struct AddMacModelTests {
         macs.announce(["Studio"])
         #expect(model.finder.target(ControlRoomMacsFixture.mini) == nil)
         model.password = "hunter2"
+        #expect(!model.canAdd)
+        model.user = "sam"
         #expect(await model.add())
         #expect(adder.calls.dropFirst() == [.signIn(Self.found("Mac mini", "mac-mini.local"), user: "sam", password: "hunter2"), .add(.mini)])
     }
@@ -168,18 +171,30 @@ struct AddMacModelTests {
     @Test func whatWasTypedStaysAfterAnError() async throws {
         let model = await askedForPassword()
         (model.user, model.password) = (" kim ", "hunter1")
-        adder.refusals = [.wrongPassword]
+        adder.refusals = [.wrongPassword(user: "kim")]
         #expect(await !model.add())
-        #expect(model.error == .wrongPassword && !model.isAdding && model.canAdd)
+        #expect(model.error == .wrongPassword(user: "kim") && !model.isAdding && model.canAdd)
         #expect(model.user == " kim " && model.password == "hunter1" && model.way == .password("Mac mini"))
-        model.password = "hunter2"
+        // One press was one try.
+        #expect(adder.calls.count == 2)
+        model.user = "sam"
+        #expect(model.error == nil && model.password == "hunter1" && model.way == .password("Mac mini"))
+        adder.refusals = [.wrongPassword(user: "sam")]
+        #expect(await !model.add())
+        (model.user, model.password) = ("kim", "hunter2")
         #expect(model.error == nil)
         #expect(await model.add())
         let target = Self.found("Mac mini", "mac-mini.local")
-        #expect(adder.calls.dropFirst() == [.signIn(target, user: "kim", password: "hunter1"), .signIn(target, user: "kim", password: "hunter2"),
+        #expect(adder.calls.dropFirst() == [.signIn(target, user: "kim", password: "hunter1"), .signIn(target, user: "sam", password: "hunter1"),
+                                            .signIn(target, user: "kim", password: "hunter2"),
                                             .add(.mini)])
 
         // One that is not there: the line stays, and Try Again looks for it anew.
+        let another = await opened()
+        await expectTheLineToStay(another)
+    }
+
+    private func expectTheLineToStay(_ model: AddMacModel) async {
         adder.refusals = [.noAnswer]
         model.line = "10.0.0.2"
         model.tryAgain()
@@ -218,17 +233,120 @@ struct AddMacModelTests {
         #expect(adder.calls.count == 2)
     }
 
+    // MARK: The name there
+
+    @Test func theNameComesOnlyFromTheLineOrTheConfiguration() async throws {
+        let model = await opened()
+        #expect(model.user == "")
+        adder.refusals = [.needsPassword, .needsPassword, .needsPassword]
+        model.line = "sam@10.0.0.7"
+        model.tryAgain()
+        #expect(await yields { model.way == .password("10.0.0.7") })
+        #expect(model.user == "sam")
+        adder.configuredUser = "kim"
+        model.picked = ControlRoomMacsFixture.office
+        #expect(await yields { model.way == .password("office-mini") })
+        #expect(model.user == "kim")
+        // What was typed with the address counts more.
+        model.line = "sam@10.0.0.7"
+        model.tryAgain()
+        #expect(await yields { model.way == .password("10.0.0.7") })
+        #expect(model.user == "sam")
+    }
+
+    @Test(arguments: [
+        ("Sam Rivers", "A user name has no spaces. It is the short one, like “sam”."), ("sam/rivers", "This is not a user name. It is the short one, like “sam”."),
+        ("-oProxyCommand=id", "This is not a user name. It is the short one, like “sam”."), (" sam.rivers ", nil), ("", nil),
+    ] as [(String, String?)]) func aNameThatCannotBeOneIsSaidBefore(name: String, problem: String?) async throws {
+        let model = await askedForPassword()
+        (model.user, model.password) = (name, "hunter2")
+        #expect(model.userProblem == problem && model.canAdd == (problem == nil && !name.isEmpty))
+        guard !model.canAdd else { return }
+        #expect(await !model.add())
+        #expect(adder.calls.count == 1 && model.password == "hunter2")
+    }
+
+    // MARK: Added
+
+    /// Mac mini added and connected, in the list under `mini`.
+    private func added() async -> AddMacModel {
+        macs.addsForReal()
+        let model = await opened()
+        model.picked = ControlRoomMacsFixture.mini
+        #expect(await yields { model.canAdd })
+        #expect(await model.add())
+        return model
+    }
+
+    @Test func theLastStepNamesIt() async throws {
+        let model = await added()
+        defer { macs.controller.stop() }
+        #expect(model.step == .added(.made()) && model.naming?.text == "mini" && model.naming?.fullName == "Mac mini")
+        #expect(!model.canAdd && model.way == .nothing && !macs.isLooking)
+        #expect(!String(reflecting: model.step).contains("mini"))
+        model.naming?.text = "Attic"
+        model.close()
+        #expect(macs.controller.macs.map(\.name) == ["Attic"] && macs.stored.map(\.givenName) == ["Attic"])
+        // It is saved once: a name given since stays.
+        macs.controller.rename(.mini, to: "Cellar")
+        model.close()
+        #expect(macs.controller.macs.map(\.name) == ["Cellar"])
+    }
+
+    @Test func theSuggestionIsNotSavedAsAGivenName() async throws {
+        let model = await added()
+        defer { macs.controller.stop() }
+        model.close()
+        #expect(macs.controller.macs.map(\.name) == ["mini"] && macs.stored.map(\.givenName) == [nil])
+    }
+
+    @Test func whatIsMissingThereIsSaidOnceItIsKnown() async throws {
+        let model = await added()
+        defer { macs.controller.stop() }
+        #expect(model.there == nil && model.isAwaitingState)
+        await macs.says(hooks: false, tmux: true)
+        #expect(model.there?.hasClaudeHooks == false && !model.isAwaitingState)
+        // They were turned on while the card shows.
+        macs.clock.advance(by: OtherMacs.pause)
+        await macs.says(hooks: true, tmux: true)
+        #expect(await yields { model.there?.hasClaudeHooks == true })
+    }
+
+    @Test func withoutAStateNothingIsClaimed() async throws {
+        let model = await added()
+        defer { macs.controller.stop() }
+        #expect(await yields { macs.clock.left.contains(AddMacModel.stateLimit) })
+        macs.clock.advance(by: AddMacModel.stateLimit)
+        #expect(await yields { !model.isAwaitingState })
+        #expect(model.there == nil)
+    }
+
+    @Test func whatIsMissingInWords() {
+        func rows(_ claude: Bool, _ codex: Bool, _ tmux: Bool) -> [String] {
+            ControlRoomText.addMacThere(MacState(chats: [], hasTmux: tmux, hasClaudeHooks: claude, hasCodexHooks: codex)).map(\.title)
+        }
+        #expect(rows(true, false, true) == ["Its chats are in the list."])
+        #expect(rows(false, true, true) == ["Its chats are in the list."])
+        #expect(rows(false, false, true) == ["tmux", "Session hooks are off there"])
+        #expect(rows(true, false, false) == ["No tmux there", "Session hooks"])
+        #expect(rows(false, false, false) == ["No tmux there", "Session hooks are off there"])
+    }
+
     // MARK: Closing
 
     @Test func closingForgetsThePassword() async throws {
         let model = await askedForPassword()
         #expect(macs.isLooking)
-        model.password = "hunter2"
+        (model.user, model.password) = ("kimberly", "hunter2")
+        adder.refusals = [.wrongPassword(user: "kimberly")]
+        #expect(await !model.add())
         var shown = ""
         dump(model, to: &shown)
-        #expect(!(shown + "\(model)" + String(reflecting: model)).contains("hunter2"))
+        dump(model.error, to: &shown)
+        shown += "\(model)" + String(reflecting: model) + "\(String(describing: model.error))" + String(reflecting: model.error)
+        #expect(!shown.contains("hunter2") && !shown.contains("kimberly") && shown.contains("wrongPassword"))
         model.close()
-        #expect(model.password.isEmpty && model.line.isEmpty && model.picked == nil && model.way == .nothing)
+        #expect(model.user.isEmpty && model.password.isEmpty && model.line.isEmpty && model.picked == nil && model.way == .nothing)
         #expect(!macs.isLooking && model.finder.candidates.isEmpty)
 
         // An open login and an invitation go with it.
@@ -256,7 +374,7 @@ struct AddMacModelTests {
 
     @Test func aClosedCardAddsNothing() async throws {
         let model = await askedForPassword()
-        model.password = "hunter2"
+        (model.user, model.password) = ("sam", "hunter2")
         let gate = TestGate()
         adder.gate = gate.wait
         let adding = Task { await model.add() }

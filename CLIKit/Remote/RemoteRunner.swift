@@ -157,7 +157,7 @@ private nonisolated extension AppLinkError {
         case .notRunning, .appDidNotStart: .notRunning
         case .nobodyLoggedIn: .nobodyLoggedIn
         case .appNotFound: .notInstalled
-        case .failed: .failed
+        case .failed, .passwordRefused: .failed
         }
     }
 }

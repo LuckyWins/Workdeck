@@ -1211,6 +1211,9 @@ nonisolated extension ControlRoomText {
     /// What opens the card where no other Mac is yet.
     static let addMacLink = "Add a Mac…"
     static let addMacNote = "See its chats here and work in them."
+    /// What the other Mac needs, first of all.
+    static let addMacThereFirst = "On the other Mac:"
+    static let addMacSteps = ["1. Open Workdeck.", "2. Turn on **Remote Login**: System Settings → General → Sharing."]
     static let addMacNetwork = "On this network"
     static let addMacConfig = "From your SSH config"
     static let addMacLine = "Not in the list"
@@ -1218,10 +1221,13 @@ nonisolated extension ControlRoomText {
     static let addMacInvitationHint = "An invitation is made on that Mac, in Workdeck's Settings → Macs."
     static let addMacInvitationCut = "This invitation is not complete. Copy it again."
     static let addMacUser = "User name on that Mac"
-    static let addMacPassword = "Password"
+    static let addMacUserPlaceholder = "sam"
+    static let addMacPassword = "Password on that Mac"
     static let addMacPasswordNote = "Used once, not saved. First time on this Mac: sign in only on a network you trust."
     static let addMacFootnote = "Workdeck adds a key of its own there. It can only run Workdeck."
     static let addMacConfirm = "Add Mac"
+    /// In its place where it takes a name and a password.
+    static let addMacSignIn = "Sign In"
     /// The main button for VoiceOver while the Mac is added.
     static let addMacAdding = "Adding the Mac"
     static let addMacTryAgain = "Try Again"
@@ -1242,6 +1248,21 @@ nonisolated extension ControlRoomText {
             ("Invitation from \(mac)", "No password needed. Good for \(minutes) more \(minutes == 1 ? "minute" : "minutes"), once.")
         }
     }
+
+    /// What the added Mac has and lacks for its chats to show and open here.
+    static func addMacThere(_ state: MacState) -> [(title: String, note: String?, isDone: Bool)] {
+        // As its chats show with either agent's.
+        let (hasTmux, hasHooks) = (state.hasTmux, state.hasClaudeHooks || state.hasCodexHooks)
+        guard !hasTmux || !hasHooks else { return [("Its chats are in the list.", nil, true)] }
+        return [
+            hasTmux ? ("tmux", "Installed there", true)
+                : ("No tmux there", "Its terminals do not open here. Install it on that Mac: `\(setupInstallCommand)` in Terminal.", false),
+            hasHooks ? ("Session hooks", "On there", true)
+                : ("Session hooks are off there", "Its chats do not show. Turn them on in Workdeck on that Mac: Settings → Claude Code.", false),
+        ]
+    }
+    static func addMacAdded(_ mac: String) -> String { "\(mac) is added" }
+    static let addMacBeside = "Shown beside its chats:"
 
     static func renameMacTitle(_ mac: String) -> String { "Rename “\(mac)”" }
     static let renameMacField = "Short name"

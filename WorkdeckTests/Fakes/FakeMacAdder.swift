@@ -1,4 +1,5 @@
 import Foundation
+import Testing
 @testable import Workdeck
 
 /// Signs in to other Macs and adds them, in memory.
@@ -14,6 +15,9 @@ final class FakeMacAdder: MacAdding {
     /// The same for the adding.
     var addRefusals: [MacAddError] = []
     var through: String?
+    /// Whom the user's SSH configuration has for a Mac.
+    var configuredUser: String?
+    var onAdded: (AddedMac) -> Void = { _ in }
     /// What each way in, and each adding, waits for.
     var gate: () async -> Void = {}
     var addGate: () async -> Void = {}
@@ -34,8 +38,12 @@ final class FakeMacAdder: MacAdding {
         defer { login.close() }
         calls.append(.add(login.mac.id))
         await addGate()
-        return addRefusals.isEmpty ? .success(login.mac) : .failure(addRefusals.removeFirst())
+        guard addRefusals.isEmpty else { return .failure(addRefusals.removeFirst()) }
+        onAdded(login.mac)
+        return .success(login.mac)
     }
+
+    func configuredUser(of target: MacTarget) async -> String? { configuredUser }
 
     private func login(_ call: Call) async -> Result<MacLogin, MacAddError> {
         calls.append(call)
@@ -103,6 +111,8 @@ final class ControlRoomMacsFixture {
         ssh.routes["office-mini"] = "hostname 10.0.0.9\nport 22\nuser sam\nproxyjump gate.example.com\n"
     }
 
+    /// As in the list's file.
+    var stored: [AddedMac] { store.macs }
     var isLooking: Bool { browser.onChange != nil }
 
     /// Who is on the network now.
@@ -113,8 +123,20 @@ final class ControlRoomMacsFixture {
     }
 
     var sources: AddMacSources {
-        AddMacSources(finder: finder, adder: adder, added: { [store] in store.macs }, isCommandLooking: { [unowned self] in isCommandLooking },
-                      userName: "sam", now: { fixedNow }, clock: clock)
+        AddMacSources(finder: finder, adder: adder, macs: controller, added: { [store] in store.macs },
+                      isCommandLooking: { [unowned self] in isCommandLooking }, now: { fixedNow }, clock: clock)
+    }
+
+    /// Mac mini gets into the list as it is added, and connects. The test stops `controller`.
+    func addsForReal() {
+        ssh.answers["mac-mini.local"] = .mac(.made())
+        adder.onAdded = { [controller] in try? controller.add($0) }
+    }
+
+    /// The added Mac says how it is there, once it is connected.
+    func says(hooks: Bool, tmux: Bool) async {
+        #expect(await yields { if case .connected? = controller.macs.first?.status { true } else { false } })
+        controller.others.receive(MacState(chats: [], hasTmux: tmux, hasClaudeHooks: hooks, hasCodexHooks: false), from: .mini)
     }
 
     var macs: ControlRoomMacs {

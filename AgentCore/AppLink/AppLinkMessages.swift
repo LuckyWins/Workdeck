@@ -178,6 +178,8 @@ nonisolated struct AppLinkResponse: Codable, Equatable, Sendable {
     /// Why another Mac is not let in.
     var refusal: LinkRefusal?
     var macs: MacsReport?
+    /// `error` is that a Mac to add refused the name or the password: the command's mark, not a text of its own.
+    var isPasswordRefused: Bool?
 }
 
 nonisolated enum AppLink {
@@ -193,8 +195,6 @@ nonisolated enum AppLink {
 
     /// The error of a `mac-add` that no key of the user's opens: the command's cue to ask for a name and a password.
     static let needsPassword = "This Mac needs a name and a password."
-    /// How the error of one ends whose password was refused, after the Mac's name.
-    static let wrongPassword = "did not accept this name and password."
 
     /// Workdeck started with it opens no window and does not come forward: another Mac asked for it (other Macs spec §4).
     static let backgroundArgument = "--background"
