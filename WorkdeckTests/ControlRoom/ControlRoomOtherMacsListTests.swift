@@ -40,9 +40,11 @@ struct ControlRoomOtherMacsListTests {
     }
 
     /// This Mac has "here" in api-server, in its tmux, and `there` runs on Mac mini.
-    private func make(there: [MacChat] = [], grid setup: ControlRoomGrid? = nil, open: Bool = true, hasTmux: Bool = true) async -> Room {
+    /// `here`: more of this Mac's, in landing.
+    private func make(here: [String] = [], there: [MacChat] = [], grid setup: ControlRoomGrid? = nil, open: Bool = true, hasTmux: Bool = true) async -> Room {
         let time = fixture.now.addingTimeInterval(-300)
         fixture.lists.claude = [ClaudeSession(id: "here", cwd: "/p/api-server", status: .idle, since: time, lastEventAt: time)]
+            + here.map { ClaudeSession(id: $0, cwd: "/p/landing", status: .idle, since: time, lastEventAt: time) }
         fixture.tmux.isAvailable = hasTmux
         fixture.tmux.names = hasTmux ? ["here": "here"] : [:]
         ControlRoomGridStore(defaults: defaults).save(setup ?? ControlRoomGrid(layout: .twoByOne, slots: [], pinned: [0, 1]))
@@ -166,6 +168,44 @@ struct ControlRoomOtherMacsListTests {
         default: "\r"
         }
         Views.press(text, characters: text, modifiers: key == kVK_Return ? [] : [.numericPad, .function], keyCode: UInt16(key), in: window)
+    }
+
+    /// A Mac's chats come from under its heading and go back there in one piece, the Macs under it with them (the user, 2026-12-25:
+    /// the list's own animation brought some rows from above and some from below).
+    @Test func aMacUnfoldsFromUnderItsHeading() async throws {
+        let made = await make(here: ["b", "c"], there: [chat("c1", ago: 60)])
+        let key = ControlRoomFoldMotion.key
+        try await showList(made) { window in
+            let table = try #require(Self.table(in: window))
+            func shift(_ row: Int) -> CGFloat? {
+                (table.rowView(atRow: row, makeIfNecessary: false)?.layer?.animation(forKey: key) as? CABasicAnimation)?.fromValue as? CGFloat
+            }
+            let (rows, heading) = (table.numberOfRows, 1)
+            let shown = rows - 5
+            #expect(shown > 3)
+            // The other Mac's heading, its repository and chat, then "Add a Mac" is not there without `macs`.
+            let there = table.rect(ofRow: rows - 3).minY
+            Self.click(try Self.place(ofRow: heading, in: window), in: window)
+            await Views.expectSoon("not folded") { table.numberOfRows == rows - shown && shift(heading + 1) != nil }
+            let up = there - table.rect(ofRow: heading + 1).minY
+            #expect(up > 100)
+            for row in (heading + 1)..<table.numberOfRows { #expect(shift(row).map { abs($0 - up) < 1 } == true, "\(row): \(String(describing: shift(row)))") }
+            let leaving = try #require(Views.views(ControlRoomFoldMotion.Leaving.self, in: window.contentView!.superview!).first)
+            #expect(leaving.hitTest(CGPoint(x: leaving.frame.midX, y: leaving.frame.midY)) == nil)
+            #expect(abs(leaving.frame.height - up) < 20 && leaving.picture.contentsRect.minY == 0, "the rows right under the heading, not those below")
+            await Views.expectSoon("it stays") { leaving.superview == nil }
+
+            Self.click(try Self.place(ofRow: heading, in: window), in: window)
+            await Views.expectSoon("not unfolded") { table.numberOfRows == rows && shift(heading + 1) != nil }
+            for row in (heading + 1)..<rows { #expect(shift(row).map { abs($0 + up) < 1 } == true, "\(row): \(String(describing: shift(row)))") }
+            for row in 0..<rows {
+                let isNew = (heading + 1...heading + shown).contains(row)
+                #expect((table.rowView(atRow: row, makeIfNecessary: false)?.layer?.mask != nil) == isNew, "\(row)")
+            }
+            #expect(shift(0) == nil && shift(heading) == nil)
+            await Views.expectSoon("a mask stays") { (0..<rows).allSatisfy { table.rowView(atRow: $0, makeIfNecessary: false)?.layer?.mask == nil } }
+        }
+        made.room.isOpen = false
     }
 
     @Test func eachMacHasItsPart() async throws {

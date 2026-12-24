@@ -87,6 +87,10 @@ tmux and offered no way on; Remote Login had to be explained outside the app; an
 
 **Folding.** A click on a Mac's heading, This Mac's too, folds and unfolds what stands under it: repositories, chats and the lines of §3 and
 §4. A chevron at the left says which. The count, "1 waits" or the state stays on a folded heading.
+
+What unfolds comes from under the heading in one piece, and the Macs below move with it; folding is the same way back (the user,
+2026-12-25). `ControlRoomFoldMotion` moves the rows: a `List`'s own animation moves a repository's name and its chats apart. With
+Reduce Motion they are there at once.
 - The menu moves to three dots at the right, in the place of the count while the pointer is on the heading; a right click opens the same
   menu: Settings for this Mac; Try Now (when away), Rename, Remove for another.
 - What is folded is remembered over a restart, by the Mac's ID only, and forgotten with the Mac. With no other Mac there is no heading and

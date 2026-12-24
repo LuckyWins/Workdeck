@@ -171,7 +171,8 @@ struct ControlRoomSidebar: View {
         let mac = part.mac.flatMap { id in controller.otherMacs?.macs.first { $0.id == id } }
         if !state.isRail {
             ControlRoomMacHeading(part: part, mac: mac, macs: grid?.macs, grid: grid, isFolded: folded.contains(part.id)) {
-                withAnimation(ControlRoomMotion(reduceMotion: reduceMotion).change) { grid?.toggleFold(part.id) }
+                // Without an animation of the list's: `ControlRoomFoldMotion` moves the rows.
+                grid?.toggleFold(part.id)
             }
                 .padding(.horizontal, -ControlRoomListMetrics.highlightReach)
                 .id(HeadingID(mac: part.mac))

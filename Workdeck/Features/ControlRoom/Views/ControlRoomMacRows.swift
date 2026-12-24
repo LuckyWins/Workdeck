@@ -49,6 +49,8 @@ struct ControlRoomMacHeading: View {
     var onFold: () -> Void = {}
     /// Given only by tests: the pointer never comes over a view offscreen.
     @State var isHovering = false
+    @State private var motion = ControlRoomFoldMotion()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private typealias Words = ControlRoomText
 
@@ -76,7 +78,7 @@ struct ControlRoomMacHeading: View {
     }
 
     var body: some View {
-        Button(action: onFold) { timedLabel }
+        Button { motion.run(isAnimated: !reduceMotion, onFold) } label: { timedLabel }
             .buttonStyle(ControlRoomMacHeadingStyle(look: look, isHovered: isHovering))
             .focusable(false)
             .help(tooltip)
@@ -100,6 +102,7 @@ struct ControlRoomMacHeading: View {
             .onHover { isHovering = $0 }
             .contextMenu { if macs != nil { menuItems } }
             .padding(.top, mac == nil ? ControlRoomListMetrics.thisMacSpacing : ControlRoomListMetrics.otherMacSpacing)
+            .background(ControlRoomFoldAnchor(motion: motion))
     }
 
     private var menuItems: some View {
@@ -344,6 +347,8 @@ struct ControlRoomMacHeadingLabel: View {
 
     static let dotsWidth: CGFloat = 24
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     /// "mini, Mac mini — sam.rivers, 2 chats", "This Mac, 5 chats".
     var spoken: String {
         "\(ControlRoomMacBadge.spoken(name, fullName ?? name)), \(note)"
@@ -377,6 +382,7 @@ struct ControlRoomMacHeadingLabel: View {
         Image(systemName: "chevron.right")
             .font(.system(size: 8.5, weight: .bold))
             .rotationEffect(.degrees(isFolded ? 0 : 90))
+            .animation(ControlRoomMotion(reduceMotion: reduceMotion).change, value: isFolded)
             .frame(width: 8)
             .opacity(0.8)
     }
