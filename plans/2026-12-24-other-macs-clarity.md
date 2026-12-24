@@ -10,6 +10,8 @@ card grows into a check built from facts read behind one protocol. No message be
 
 **Tech Stack:** Swift 6, SwiftUI and AppKit (macOS 26), Swift Testing.
 
+**Status:** approved 2026-12-24.
+
 **Spec:** `specs/2026-12-24-other-macs-clarity-design.md`. The approved drawings (`MacsInList` variant B, `MacsInNotch`, `MacsMention`,
 `SetupCheck`, `AddMacGuide`) are given to each implementer as files; read yours before any layout. Sizes and colors come from them.
 

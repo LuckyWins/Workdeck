@@ -78,6 +78,7 @@ Left for later by the CLI specs (`specs/2026-12-09-cli-design.md` §13, `specs/2
 - **Codex chats in `workdeck`**, once the app lists them (see "Codex chats list").
 - **A VPN that comes up on a linked Mac.** Its new address is learned only at the next link; plan 2's state message is to carry the addresses.
 - **Do the retries wake a sleeping Mac?** One a minute may, with "Wake for network access" on: on the first real second Mac look at `pmset -g log | grep -i wake` there after 15 minutes of sleep, and if so pause 10 to 15 minutes after an hour without an answer.
+- **Another Mac's settings from here** (asked on 2026-12-24). Workdeck's settings of an added Mac, opened from its heading in Control Room: its session hooks, tmux and accounts could then be fixed from here instead of the steps "How to…" shows. The app link's `settings`, `set`, `review` and `apply` already do this for the command on the same Mac; over a link they need a spec and a security review of their own, as a Mac that sees this one could then change files here.
 - **Other Macs' chats in `workdeck`.** Control Room and the notch show them (item 22, part 5), the command does not: Home and `/chats` list every connected Mac's chats too, so that one SSH login, from a tablet for example, reaches them all. Put off on 2026-12-23: part 5 brings only connecting Macs to the terminal (`/macs`, `workdeck macs`).
 - **Launch at login refused, in the window.** `/settings` says why when macOS refuses Launch at login; the Settings window's row could show the same text.
 
