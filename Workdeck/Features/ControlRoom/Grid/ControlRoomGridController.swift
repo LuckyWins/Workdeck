@@ -94,7 +94,7 @@ final class ControlRoomGridController {
     }
     /// From when Return and Esc answer the close card (`keyGrace` after it shows): for a question in the place of a dialog
     /// or a failure, and for a failure, which comes by itself; `nil` for any other question, which takes them at once. The
-    /// same for a dialog that comes back (`answerDialogByKey`).
+    /// same for a dialog that comes back and for the last step of Add a Mac (`answerDialogByKey`).
     @ObservationIgnored private var keysCountFrom: ContinuousClock.Instant?
     /// End Chat cannot be undone: a Return pressed twice on the card before, or meant for it, must not reach the question that
     /// takes its place; and a Return or an Esc meant for a pane must not answer a failure nobody has read.
@@ -223,6 +223,13 @@ final class ControlRoomGridController {
                 showWaitingQuestion()
                 // Another that opens meanwhile takes its keys at once.
                 if dialogs.open != nil { keysCountFrom = wasAddingMac ? clock() + Self.keyGrace : nil }
+                // Its last step comes by itself: a second Return, meant for the step before, would close it unread.
+                if case .addMac(let model) = dialogs.open {
+                    model.onAdded = { [weak self] in
+                        guard let self else { return }
+                        keysCountFrom = clock() + Self.keyGrace
+                    }
+                }
             }
         }
         dialogs.openAddMac = { [weak self] in

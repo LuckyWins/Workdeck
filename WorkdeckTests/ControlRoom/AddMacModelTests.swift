@@ -166,6 +166,18 @@ struct AddMacModelTests {
         #expect(!model.isInvitationCut && model.canAdd)
     }
 
+    @Test func aNameWithASpaceIsToldAtTheLine() async throws {
+        let model = await opened()
+        for (line, problem) in [("Sam Rivers", nil), ("Sam Rivers@studio.local", "A user name has no spaces. It is the short one, like “sam”."),
+                                (" sam@studio.local ", nil)] as [(String, String?)] {
+            model.line = line
+            #expect(model.lineProblem == problem)
+            guard problem != nil else { continue }
+            model.tryAgain()
+            #expect(!model.canAdd && adder.calls.isEmpty)
+        }
+    }
+
     // MARK: Adding
 
     @Test func whatWasTypedStaysAfterAnError() async throws {

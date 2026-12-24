@@ -289,6 +289,7 @@ struct AppMacsLinkTests {
     @Test func aNameThatIsNoneSendsNothing() async throws {
         let problem = "A user name has no spaces. It is the short one, like “sam”."
         #expect(await link().add("studio.local", user: "Sam Rivers", password: Self.secret) == .failure(MacsRefusal(text: problem)))
+        #expect(await link().add("Sam Rivers@studio.local", user: nil, password: nil) == .failure(MacsRefusal(text: problem)))
         #expect(await link().add("studio.local", user: nil, password: Self.secret) == .failure(MacsRefusal(text: AppLink.needsPassword)))
         #expect(adder.asked.isEmpty)
     }

@@ -1,7 +1,10 @@
+import Foundation
+
 /// What someone typed or pasted to add a Mac (other Macs spec §5), as the command and the app read it.
 nonisolated enum MacLine: Equatable, Sendable {
     case invitation(MacInvitation)
-    /// Starts as an invitation and cannot be used, for this reason. As secret as a whole one: never taken for a name.
+    /// Cannot be used, for this reason: it starts as an invitation, as secret as a whole one and never taken for a name, or has a
+    /// name with spaces before its `@`.
     case unusable(String)
     case address(user: String?, SSHAddress)
     case other
@@ -17,6 +20,10 @@ nonisolated enum MacLine: Equatable, Sendable {
             }
             return
         }
+        if let problem = Self.nameProblem(in: text) {
+            self = .unusable(problem)
+            return
+        }
         // A name server would be asked for one that no name can be.
         guard let login = SSHAddress.login(text.filter { !$0.isWhitespace }),
               login.address.host.split(separator: ".").allSatisfy({ $0.utf8.count <= 63 }) else {
@@ -24,6 +31,14 @@ nonisolated enum MacLine: Equatable, Sendable {
             return
         }
         self = .address(user: login.user, login.address)
+    }
+
+    /// Why what stands before the `@` can be no user's name. Its spaces are not left out, as those a terminal breaks a line with
+    /// are: another name would be tried.
+    static func nameProblem(in text: String) -> String? {
+        guard !isInvitation(text), let at = text.firstIndex(of: "@") else { return nil }
+        let name = text[..<at].trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.contains(where: \.isWhitespace) ? MacsText.userProblem(name) : nil
     }
 
     static func isInvitation(_ text: String) -> Bool { text.filter { !$0.isWhitespace }.hasPrefix(MacInvitation.prefix) }

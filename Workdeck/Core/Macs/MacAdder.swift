@@ -137,7 +137,17 @@ nonisolated extension MacAddError: DescribedByType {
 /// An `ssh` with `workdeck remote` at its other end, which says hello, may be asked to pair, answers and leaves.
 struct PairingSSH {
     /// What an `ssh` signs in with, by which its end is read.
-    enum Means { case keys, password(user: String), invitation }
+    nonisolated enum Means: DescribedByType {
+        case keys, password(user: String), invitation
+
+        var type: String {
+            switch self {
+            case .keys: "keys"
+            case .password: "password"
+            case .invitation: "invitation"
+            }
+        }
+    }
 
     /// For each of the two things it says: Workdeck there may have to start first.
     static let limit: Duration = .seconds(60)

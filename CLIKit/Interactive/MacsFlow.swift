@@ -71,7 +71,8 @@ extension InteractiveModel {
         case .escape:
             if state.macs.line.isEmpty { pop(&state) } else { state.macs.line = "" }
         case .backspace: _ = state.macs.line.popLast()
-        case .character(" "): break
+        // An invitation's, from its line breaks; before a name's end it is told.
+        case .character(" ") where state.macs.line.isEmpty || MacLine.isInvitation(state.macs.line): break
         case .character(let character):
             state.macs.line.append(character)
             state.selection = candidates.count
@@ -83,8 +84,8 @@ extension InteractiveModel {
             let line = state.macs.line
             switch MacLine(line) {
             case .invitation(let invitation): return [.addMac(MacToAdd(target: line, name: CLIText.sanitized(invitation.name)))]
-            case .unusable(let text): state.message = StyledLine(text, .error)
-            case .address(let user, let address): return [.addMac(MacToAdd(target: line, name: address.host, user: user))]
+            case .unusable(let text): state.message = MacsScreen.message(text, .error, width: state.viewWidth)
+            case .address(let user, let address): return [.addMac(MacToAdd(target: line.filter { !$0.isWhitespace }, name: address.host, user: user))]
             case .other: if !line.isEmpty { state.message = StyledLine(CLIMacs.notAnAddress, .error) }
             }
         default: break

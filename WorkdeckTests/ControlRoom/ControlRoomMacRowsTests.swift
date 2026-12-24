@@ -282,6 +282,7 @@ struct ControlRoomMacRowsTests {
                     // Its last step first.
                     await Views.expectSoon { if case .added = adding.step { true } else { false } }
                     #expect(!isBack())
+                    try await Task.sleep(for: .milliseconds(550))
                     Cards.return(in: window)
                 }
                 await Views.expectSoon("\(way) lost the card") { isBack() }

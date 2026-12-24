@@ -87,10 +87,10 @@ nonisolated enum MacsScreen {
         var body = List()
         func rows(_ rows: [MacsReport.Row]) {
             // Every state starts in one column, as long as there is room for it.
-            let widest = (report.visitors + report.macs).map { CLIText.displayWidth($0.name) }.max() ?? 0
+            let widest = (report.visitors + report.macs).map { CLIText.displayWidth($0.names) }.max() ?? 0
             let names = max(4, min(max(nameWidth, widest + 2), width - 1 - 3 - 18))
             for row in rows {
-                body.add(self.row(row.name, self.state(row, now: state.now, calendar: calendar), names: names, isSelected: row.id == selected, width: width), isSelected: row.id == selected)
+                body.add(self.row(row.names, self.state(row, now: state.now, calendar: calendar), names: names, isSelected: row.id == selected, width: width), isSelected: row.id == selected)
             }
         }
         body.heading(CLIMacs.visitorsTitle)
@@ -199,12 +199,12 @@ nonisolated enum MacsScreen {
     }
 
     static func actionLines(_ state: InteractiveState, row: MacsReport.Row, width: Int, height: Int) -> [StyledLine] {
-        question(state, title: [[StyledSpan(row.name, .bold), StyledSpan(" · " + row.state, .dim)]], choices: actions(row), width: width, height: height)
+        question(state, title: [[StyledSpan(row.names, .bold), StyledSpan(" · " + row.state, .dim)]], choices: actions(row), width: width, height: height)
     }
 
     static func removeLines(_ state: InteractiveState, row: MacsReport.Row, width: Int, height: Int) -> [StyledLine] {
         let text = CLIMacs.removal(of: row).split(separator: "\n").enumerated().map { [StyledSpan(String($1), $0 == 0 ? .plain : .waiting)] }
-        return question(state, title: [[StyledSpan("Remove \(row.name)?")]] + text, choices: removeChoices, width: width, height: height)
+        return question(state, title: [[StyledSpan("Remove \(row.names)?")]] + text, choices: removeChoices, width: width, height: height)
     }
 
     private static func question(_ state: InteractiveState, title: [[StyledSpan]], choices: [String], width: Int, height: Int) -> [StyledLine] {

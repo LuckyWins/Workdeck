@@ -55,5 +55,8 @@ nonisolated extension MacsReport.Row {
         return nil
     }
 
+    /// Its name, and the short one it has here where that is another.
+    var names: String { shortName.map { "\(name) · \($0)" } ?? name }
+
     var isSeen: Bool { id.hasPrefix(Self.seenPrefix) }
 }

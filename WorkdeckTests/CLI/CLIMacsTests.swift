@@ -175,7 +175,20 @@ struct CLIMacsTests {
             let result = await run(.add)
             #expect(result.code == 1 && result.err.hasPrefix(text))
         }
+        typist.lines = ["Sam Rivers@studio.local"]
+        #expect(await run(.add).err == "A user name has no spaces. It is the short one, like “sam”.\n")
         #expect(link.calls.isEmpty)
+    }
+
+    /// Whoever was tried is in the text the user reads, and in no description of what carries it.
+    @Test func theTriedNameIsInNoDescription() {
+        let text = MacAddError.wrongPassword(user: "sam.rivers").message("Studio")
+        for value in [AppLinkResponse(error: text, isPasswordRefused: true), AppLinkError.passwordRefused(text), AppLinkError.failed(text),
+                      MacsRefusal(text: text, isPasswordRefused: true), PairingSSH.Means.password(user: "sam.rivers")] as [Any] {
+            var dumped = "\(value) \(String(reflecting: value)) \([value])"
+            dump(value, to: &dumped)
+            #expect(!dumped.contains("sam.rivers"), "\(type(of: value))")
+        }
     }
 
     @Test func addWithoutATerminalIsRefused() async {
@@ -194,7 +207,7 @@ struct CLIMacsTests {
         printed.out = ""
         typist.lines = ["y"]
         _ = await run(.remove(name: "macbook pro"))
-        #expect(printed.out == "MacBook Pro will no longer see this Mac's chats.\nRemove? [y/N] Removed.\n")
+        #expect(printed.out == "MacBook Pro will no longer see this Mac's chats.\nRemove MacBook Pro? [y/N] Removed.\n")
         #expect(link.calls.last == AppLinkCall(request: .macRemove, mac: MacCall(id: "visitor/" + MacID.mini.text)))
         #expect(await run(.remove(name: "Studio")) == CLIResult(out: "", err: "No Mac named \"Studio\". See workdeck macs.\n", code: 1))
     }
@@ -205,9 +218,9 @@ struct CLIMacsTests {
         _ = await run(.remove(name: "Mac mini"))
         #expect(printed.out == """
             Mac mini will no longer see this Mac's chats.
-            Remove? [y/N] Its chats leave this Mac. Chats there keep running.
+            Remove Mac mini? [y/N] Its chats leave this Mac. Chats there keep running.
             Mac mini is offline, so this Mac's key stays there. Take it out there too, in Workdeck's Settings → Macs.
-            Remove? [y/N] Removed.
+            Remove Mac mini? [y/N] Removed.
 
             """)
         #expect(link.calls.compactMap(\.mac?.id) == ["seen/" + MacID.mini.text])
@@ -222,6 +235,34 @@ struct CLIMacsTests {
         answer(row("Mini", isSeen: true), row("Mini", isSeen: true, id: .studio))
         #expect(await run(.remove(name: "Mini")).err.hasPrefix("Two Macs are named \"Mini\"."))
         #expect(link.calls.map(\.request) == [.macs])
+        // One sees this Mac, the other is seen from here: two Macs all the same.
+        var studio = row("Studio", isSeen: true, id: .studio)
+        studio.shortName = "Mini"
+        for name in ["Mini", "mini"] {
+            answer(row("Mini", isSeen: false), studio)
+            printed.out = ""
+            typist.lines = ["y", "y"]
+            let result = await run(.remove(name: name))
+            #expect(result.code == 1 && printed.out.isEmpty, "\(name)")
+        }
+        #expect(await run(.remove(name: "Mini")).err.hasPrefix("Two Macs are named \"Mini\"."))
+        #expect(!link.calls.contains { $0.request == .macRemove })
+    }
+
+    /// Whichever name was typed, the question has both.
+    @Test func aQuestionNamesTheMac() async {
+        var mini = row("Mac mini", isSeen: true)
+        mini.shortName = "Attic"
+        answer(mini)
+        typist.lines = ["n"]
+        _ = await run(.remove(name: "attic"))
+        #expect(printed.out.hasSuffix("Chats there keep running.\nRemove Mac mini · Attic? [y/N] "))
+    }
+
+    @Test func aMacWhoseNamesDifferByCaseOnlyIsFound() {
+        var mini = row("Studio", isSeen: true)
+        mini.shortName = "studio"
+        #expect(CLIMacs.matches("STUDIO", in: MacsReport(visitors: [], macs: [mini], candidates: [])) == [mini])
     }
 
     @Test func aMacsShortNameIsItsNameToo() async throws {

@@ -122,6 +122,12 @@ final class AddMacModel: CustomStringConvertible, CustomReflectable {
     /// Why what was typed can be no user's name; nothing is sent then.
     var userProblem: String? { MacsText.userProblem(user) }
 
+    /// Why what stands before the `@` in the line can be no user's name.
+    var lineProblem: String? { MacLine.nameProblem(in: line) }
+
+    /// Runs as the last step takes the form's place.
+    @ObservationIgnored var onAdded: () -> Void = {}
+
     /// How the added Mac is, once it said so.
     var there: MacState? {
         guard case .added(let mac) = step else { return nil }
@@ -177,6 +183,7 @@ final class AddMacModel: CustomStringConvertible, CustomReflectable {
         stopLooking()
         naming = RenameMacModel(mac.id, macs: sources.macs)
         (step, isStateDue) = (.added(mac), true)
+        onAdded()
         let waiting = Task { [weak self, clock = sources.clock] in
             guard (try? await clock.sleep(for: Self.stateLimit)) != nil else { return }
             self?.isStateDue = false
@@ -195,7 +202,7 @@ final class AddMacModel: CustomStringConvertible, CustomReflectable {
     private func readLine() {
         if case .success(let read) = MacInvitation.read(line) { return invitation = read }
         // One that is cut is as secret as a whole one: never taken for a name, which `ssh` and name servers get.
-        guard !Self.isInvitation(line), let login = SSHAddress.login(Self.trimmed(line)),
+        guard !Self.isInvitation(line), lineProblem == nil, let login = SSHAddress.login(Self.trimmed(line)),
               login.address.host.split(separator: ".").allSatisfy({ $0.utf8.count <= 63 }) else { return }
         user = login.user ?? user
         aim = Aim(name: login.address.host, target: .address(user: login.user, login.address))

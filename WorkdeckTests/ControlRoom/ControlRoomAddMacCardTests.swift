@@ -101,6 +101,7 @@ struct ControlRoomAddMacCardTests {
             #expect(grid.dialogs.open != nil && Self.password(in: window) == nil)
             (window.firstResponder as? NSTextView)?.selectAll(nil)
             for character in "Attic" { Cards.type(character, in: window) }
+            try await Task.sleep(for: .milliseconds(550))
             Cards.return(in: window)
             await Views.expectSoon("the card did not close") { grid.dialogs.open == nil }
             #expect(macs.controller.macs.map(\.name) == ["Attic"])
@@ -108,6 +109,36 @@ struct ControlRoomAddMacCardTests {
                 .signIn(.found(name: "Mac mini", address: SSHAddress("mac-mini.local")!), user: "sam", password: "hunter2"), .add(.mini),
             ])
             #expect(!macs.isLooking && macs.adder.openLogins == 0)
+        }
+    }
+
+    /// Pressed for the step before: the one that names the Mac and says what is missing there would go unread.
+    @Test func theLastStepIgnoresKeysAtFirst() async throws {
+        macs.addsForReal()
+        defer { macs.controller.stop() }
+        try await cards.showWindow { window, _, grid in
+            let model = try await open(grid, in: window)
+            model.picked = ControlRoomMacsFixture.mini
+            await Views.expectSoon { model.canAdd }
+            #expect(await model.add())
+            Cards.return(in: window)
+            Cards.escape(in: window)
+            Cards.commandReturn(in: window)
+            await ControlRoomHosting.poll(timeout: .milliseconds(100)) { false }
+            #expect(model.step != .form && grid.dialogs.isAddingMac, "it closed unread")
+            try await Task.sleep(for: .milliseconds(550))
+            Cards.escape(in: window)
+            #expect(grid.dialogs.open == nil)
+        }
+    }
+
+    /// Under the line, before anything is pressed.
+    @Test func aNameWithASpaceIsToldInTheCard() async throws {
+        try await showCard { window, model, _ in
+            model.line = "Sam Rivers@studio.local"
+            await Views.expectSoon("nothing says so") {
+                ((try? Cards.lines(inPiecesOfTheCardOf: window)) ?? []).contains { $0.shows("no spaces") }
+            }
         }
     }
 

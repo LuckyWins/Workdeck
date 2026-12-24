@@ -37,6 +37,21 @@ nonisolated enum AppLinkError: Error, Equatable {
     }
 }
 
+/// Its texts may have the name that was tried on another Mac.
+nonisolated extension AppLinkError: DescribedByType {
+    var type: String {
+        switch self {
+        case .notRunning: "notRunning"
+        case .nobodyLoggedIn: "nobodyLoggedIn"
+        case .appNotFound: "appNotFound"
+        case .appDidNotStart: "appDidNotStart"
+        case .refused: "refused"
+        case .failed: "failed"
+        case .passwordRefused: "passwordRefused"
+        }
+    }
+}
+
 /// The command's end of the app's socket (CLI spec §7.3): one JSON request line, one JSON line back (settings spec
 /// §6.1). It checks that the app answers before it writes, and treats every string in the answer as untrusted text.
 nonisolated struct AppLinkClient: Sendable {

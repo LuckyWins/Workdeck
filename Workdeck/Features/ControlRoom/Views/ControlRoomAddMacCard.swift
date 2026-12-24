@@ -135,7 +135,14 @@ struct ControlRoomAddMacCard: View {
         macs(.config, title: Words.addMacConfig)
         section(Words.addMacLine) {
             field(.line, label: Words.addMacPlaceholder, placeholder: Words.addMacPlaceholder, text: model.line) { model.line = $0 }
-            note(Words.addMacInvitationHint)
+            if let problem = model.lineProblem {
+                Text(verbatim: problem)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color(nsColor: ControlRoomChoiceMetrics.warning))
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                note(Words.addMacInvitationHint)
+            }
         }
     }
 
@@ -221,7 +228,7 @@ struct ControlRoomAddMacCard: View {
         guard !model.isAdding else { return }
         guard model.canAdd else {
             if case .password = model.way { takesKeyboard = signInField }
-            if let problem = model.userProblem { announce(problem) }
+            if let problem = model.userProblem ?? model.lineProblem { announce(problem) }
             return model.tryAgain()
         }
         let field = focused

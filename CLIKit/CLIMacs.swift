@@ -138,15 +138,13 @@ struct CLIMacs {
         let lists = [(Self.visitorsTitle, report.visitors), (Self.seenTitle, report.macs)]
         let lines: [String]
         if environment.isTerminal {
-            /// Either name works for `remove`.
-            func name(_ row: MacsReport.Row) -> String { row.name + (row.shortName.map { " · " + $0 } ?? "") }
-            let names = lists.flatMap(\.1).map { CLIText.displayWidth(name($0)) }.max() ?? 0
+            let names = lists.flatMap(\.1).map { CLIText.displayWidth($0.names) }.max() ?? 0
             let states = max(12, lists.flatMap(\.1).map { CLIText.displayWidth($0.state) }.max() ?? 0)
             lines = lists.flatMap { title, rows in
                 [title] + (rows.isEmpty ? ["  None."] : rows.map { row in
                     let detail = MacsScreen.detail(row, now: environment.now(), calendar: calendar)
                     return styled(ScreenParts.trimmed([
-                        StyledSpan("  " + CLIText.padded(name(row), to: names + 3)),
+                        StyledSpan("  " + CLIText.padded(row.names, to: names + 3)),
                         StyledSpan(row.state, row.isConnected ? .level(.normal) : .dim),
                         ScreenParts.spaces(states + 2 - CLIText.displayWidth(row.state)), StyledSpan(detail),
                     ]))
@@ -218,14 +216,19 @@ struct CLIMacs {
 
     // MARK: Removing
 
-    /// Those with exactly this name, their own or the short one here, else with the only name that is it but for the case.
+    /// Those with exactly this name, their own or the short one here, else the only Mac of which one is it but for the case.
     nonisolated static func matches(_ name: String, in report: MacsReport) -> [MacsReport.Row] {
         let rows = report.visitors + report.macs
         func names(_ row: MacsReport.Row) -> [String] { [row.name] + (row.shortName.map { [$0] } ?? []) }
         let exact = rows.filter { names($0).contains(name) }
         guard exact.isEmpty else { return exact }
-        func close(_ row: MacsReport.Row) -> [String] { names(row).filter { $0.compare(name, options: .caseInsensitive) == .orderedSame } }
-        return Set(rows.flatMap(close)).count == 1 ? rows.filter { !close($0).isEmpty } : []
+        let close = rows.filter { names($0).contains { $0.compare(name, options: .caseInsensitive) == .orderedSame } }
+        return isOneMac(close) ? close : []
+    }
+
+    /// Whether they are one Mac's, whichever lists they are in.
+    private nonisolated static func isOneMac(_ rows: [MacsReport.Row]) -> Bool {
+        Set(rows.map { MacsReport.Row.read($0.id)?.mac.text ?? $0.id }).count == 1
     }
 
     /// What removing it means, as the card and Settings say it.
@@ -245,12 +248,12 @@ struct CLIMacs {
         }
         let rows = Self.matches(CLIText.sanitized(name), in: report)
         guard !rows.isEmpty else { return failed("No Mac named \"\(CLIText.sanitized(name))\". See workdeck macs.") }
-        // Nothing here tells two of one list apart.
-        guard [true, false].allSatisfy({ isSeen in rows.count { $0.isSeen == isSeen } < 2 }) else {
+        // Nothing here tells them apart. One that sees this Mac and is seen from here is asked about for each.
+        guard Self.isOneMac(rows) else {
             return failed("Two Macs are named \"\(CLIText.sanitized(name))\". Remove one in Workdeck's Settings or workdeck /macs.")
         }
         for row in rows {
-            say(Self.removal(of: row) + "\nRemove? [y/N] ")
+            say(Self.removal(of: row) + "\nRemove \(row.names)? [y/N] ")
             guard let answer = questions.line(), ["y", "yes"].contains(answer.trimmingCharacters(in: .whitespaces).lowercased()) else { continue }
             switch await link.macs(.macRemove, MacCall(id: row.id)) {
             // What stays there was said before, unless the Mac there did not answer now.

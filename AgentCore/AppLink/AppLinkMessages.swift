@@ -182,6 +182,11 @@ nonisolated struct AppLinkResponse: Codable, Equatable, Sendable {
     var isPasswordRefused: Bool?
 }
 
+/// Its texts may have the name that was tried on another Mac.
+nonisolated extension AppLinkResponse: DescribedByType {
+    var type: String { "AppLinkResponse" }
+}
+
 nonisolated enum AppLink {
     static func socketURL(supportDirectory: URL) -> URL {
         supportDirectory.appending(path: "cli.sock")

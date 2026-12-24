@@ -1,10 +1,12 @@
 import Foundation
 
 /// Why nothing was done, as the command shows it.
-struct MacsRefusal: Error, Equatable {
+nonisolated struct MacsRefusal: Error, Equatable, DescribedByType {
     var text: String
     /// A Mac to add did not take the name or the password.
     var isPasswordRefused = false
+
+    var type: String { "MacsRefusal" }
 }
 
 /// Other Macs as the command shows, adds and removes them (other Macs spec §5).

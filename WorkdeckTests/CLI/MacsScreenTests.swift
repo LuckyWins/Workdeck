@@ -133,6 +133,30 @@ struct MacsScreenTests {
         #expect(state.screen == .home && state.macs == MacsEntry() && state.data.macs == nil)
     }
 
+    /// A space is not dropped unseen: "SamRivers" would be tried.
+    @MainActor @Test func aNameWithASpaceIsToldInTheLine() {
+        var state = Self.state(.report(Self.report()))
+        press([.down, .down, .down, .enter] + typed("Sam Rivers@studio.local"), &state)
+        #expect(Self.text(state).contains(" › Sam Rivers@studio.local▍"))
+        #expect(press([.enter], &state).isEmpty)
+        #expect(state.message?.plainText.replacing("\n", with: " ") == "A user name has no spaces. It is the short one, like “sam”.")
+        // One around it is no part of it.
+        press([.escape] + typed(" sam@studio.local "), &state)
+        #expect(press([.enter], &state) == [.addMac(MacToAdd(target: "sam@studio.local", name: "studio.local", user: "sam"))])
+    }
+
+    /// Either name is one `workdeck macs remove` takes, so both show, as there.
+    @MainActor @Test func theShortNameShowsToo() {
+        var report = Self.report()
+        report.macs[0].shortName = "Attic"
+        var state = Self.state(.report(report))
+        #expect(Self.text(state).contains { $0.contains("Office mini · Attic") && $0.contains("offline") })
+        press([.down, .down, .enter], &state)
+        #expect(Self.text(state).contains { $0.contains("Office mini · Attic") })
+        press([.character("2")], &state)
+        #expect(Self.text(state).contains { $0.contains("Remove Office mini · Attic?") })
+    }
+
     @MainActor @Test func thePasswordLeavesTheStateAsItIsSent() throws {
         var state = Self.signingIn()
         var dumped = "\(state) "
