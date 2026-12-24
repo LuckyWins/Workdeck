@@ -11,14 +11,16 @@ nonisolated struct FoundChats: Equatable, Sendable {
 nonisolated enum SetupItem: Hashable, Sendable {
     case hooks(account: String), codexHooks, tmux, remoteLogin, launchAtLogin
 
-    /// As it is kept once hidden: without the account's name.
-    var name: String {
+    /// What can be missing of it, as it is kept once hidden. Without the account's name: main's hooks, which hide every chat,
+    /// are apart from another account's, which hide only its own.
+    var kinds: [String] {
         switch self {
-        case .hooks: "hooks"
-        case .codexHooks: "codexHooks"
-        case .tmux: "tmux"
-        case .remoteLogin: "remoteLogin"
-        case .launchAtLogin: "launchAtLogin"
+        case .hooks(ClaudeInstance.mainName): ["hooks"]
+        case .hooks: ["hooks.extra"]
+        case .codexHooks: ["codexHooks"]
+        case .tmux: ["tmux", "tmux.off"]
+        case .remoteLogin: ["remoteLogin"]
+        case .launchAtLogin: ["launchAtLogin"]
         }
     }
 
@@ -26,9 +28,10 @@ nonisolated enum SetupItem: Hashable, Sendable {
     var isForOtherMacs: Bool { self == .remoteLogin || self == .launchAtLogin }
 }
 
-/// Where an item is, and so what its button does. `unknown`: not read yet, or it could not be found out.
+/// Where an item is, and so what its button does. `stillInstalling`: for so long that it can be tried again. `unknown`: not
+/// read yet, or it could not be found out.
 nonisolated enum SetupStep: Equatable, Sendable {
-    case done, connect, installTmux, needsBrew, installing, turnOn, openSharing(notAllowed: Bool), unknown
+    case done, connect, installTmux, needsBrew, installing, stillInstalling, turnOn, openSharing(notAllowed: Bool), unknown
 
     var isMissing: Bool { self != .done && self != .unknown }
 }
@@ -36,6 +39,12 @@ nonisolated enum SetupStep: Equatable, Sendable {
 nonisolated struct SetupRow: Equatable, Sendable {
     let item: SetupItem
     let step: SetupStep
+
+    /// What is missing, as it is kept once hidden; `nil` while nothing is, or it is not known.
+    var missingKind: String? {
+        guard step.isMissing else { return nil }
+        return item == .tmux && step == .turnOn ? "tmux.off" : item.kinds.first
+    }
 }
 
 /// What the setup check reads and changes: the app's own, or a test's.
@@ -66,6 +75,8 @@ struct SetupSources {
 final class SetupModel {
     /// Terminal is taken to have given up on tmux after this long.
     nonisolated static let installLimit: TimeInterval = 15 * 60
+    /// "Show" becomes "Try Again" after this long.
+    nonisolated static let retryAfter: TimeInterval = 60
     nonisolated static let brewPage = URL(string: "https://brew.sh")!
 
     @ObservationIgnored private let sources: SetupSources
@@ -80,11 +91,15 @@ final class SetupModel {
     private var isTmuxInstalled: Bool
     private var hasBrew = false
     private var installingSince: Date?
+    /// It takes longer than an installation does.
+    private var canRetry = false
+    /// Why no review came of a row's Connect….
+    private var connectProblems: [SetupItem: String] = [:]
     private var remoteLogin: RemoteLoginAccess?
     /// Why Launch at login did not turn on, in macOS's words.
     private(set) var launchProblem: String?
     private(set) var terminalFailed = false
-    /// The names of what was missing when the line was hidden and has been since.
+    /// The kinds of what was missing when the line was hidden and has been since.
     private var hidden: Set<String>
     /// Counts the looks: one that a newer look overtook says nothing.
     @ObservationIgnored private var looks = 0
@@ -108,12 +123,17 @@ final class SetupModel {
     /// How many rows are missing.
     var left: Int { rows.count { $0.step.isMissing } }
 
+    /// Every row is done.
+    var isAllSet: Bool { rows.allSatisfy { $0.step == .done } }
+
     /// What the line under the list names; the second half counts only with a visitor let in. Nothing while all that is
     /// missing was hidden, and before the first look.
-    var firstMissing: SetupItem? { accountsWithoutHooks == nil ? nil : missing.first { !hidden.contains($0.name) } }
+    var firstMissing: SetupItem? {
+        accountsWithoutHooks == nil ? nil : missing.first { $0.missingKind.map(hidden.contains) == false }?.item
+    }
 
-    private var missing: [SetupItem] {
-        rows.filter { $0.step.isMissing && (!$0.item.isForOtherMacs || hasVisitors) }.map(\.item)
+    private var missing: [SetupRow] {
+        rows.filter { $0.step.isMissing && (!$0.item.isForOtherMacs || hasVisitors) }
     }
 
     private var hasVisitors: Bool { !sources.visitors.visitors.isEmpty }
@@ -129,7 +149,7 @@ final class SetupModel {
             return sources.codex.isHooksConnected && hasCodexHooks ? .done : .connect
         case .tmux:
             if isTmuxInstalled { return sources.settings.runsTerminalChatsInTmux ? .done : .turnOn }
-            return isInstalling ? .installing : hasBrew ? .installTmux : .needsBrew
+            return isInstalling ? canRetry ? .stillInstalling : .installing : hasBrew ? .installTmux : .needsBrew
         case .remoteLogin:
             return switch remoteLogin {
             case .off: .openSharing(notAllowed: false)
@@ -172,13 +192,16 @@ final class SetupModel {
         await refresh(all: true)
     }
 
-    /// `all` false, for the line alone: Remote Login, which takes programs to look at, only while it counts there.
+    /// `all` false, for the line alone: Remote Login, which takes programs to look at, and the login item, which macOS is asked
+    /// for on the main actor, only while they count there. The card gets no kept answer: one comes back to it from System
+    /// Settings.
     func refresh(all: Bool) async {
         looks += 1
         let look = looks
         lookForTmux()
         hasCodex = sources.facts.hasCodex()
-        sources.app.refreshLaunchAtLogin()
+        planAgain()
+        if all || hasVisitors { sources.app.refreshLaunchAtLogin() }
         if sources.app.launchAtLogin { launchProblem = nil }
         let without = await sources.sessions.accountsWithoutHooks()
         let codexHooks = await sources.codex.readsHooksConnected()
@@ -186,7 +209,7 @@ final class SetupModel {
         (accountsWithoutHooks, hasCodexHooks) = (without, codexHooks)
         forgetFixed()
         guard all || hasVisitors else { return }
-        await sources.visitors.refresh()
+        await sources.visitors.refresh(isFresh: all)
         let access = await sources.facts.remoteLogin(isOn: sources.visitors.isRemoteLoginOn)
         guard look == looks else { return }
         remoteLogin = access
@@ -198,18 +221,22 @@ final class SetupModel {
         isTmuxInstalled = sources.tmux.isAvailable
         hasBrew = sources.facts.brew() != nil
         if isTmuxInstalled || installingSince.map({ sources.now().timeIntervalSince($0) >= Self.installLimit }) == true { installingSince = nil }
+        canRetry = installingSince.map { sources.now().timeIntervalSince($0) >= Self.retryAfter } ?? false
         if isTmuxInstalled { terminalFailed = false }
         forgetFixed()
     }
 
     // MARK: Doing
 
-    /// What the row's button does. For hooks their review is made; whoever asks opens Settings, which shows it.
-    func act(on item: SetupItem) {
+    /// Why no review came of the row's Connect…, as long as that is so.
+    func connectProblem(of item: SetupItem) -> String? { connectProblems[item] }
+
+    /// What the row's button does. `true` when a review of hooks was made: whoever asks opens Settings, which shows it.
+    @discardableResult
+    func act(on item: SetupItem) -> Bool {
         switch (item, step(of: item)) {
-        case (.hooks, .connect): sources.sessions.reviewHooksInSettings()
-        case (.codexHooks, .connect): sources.codex.reviewHooksInSettings()
-        case (.tmux, .installTmux): install()
+        case (.hooks, .connect), (.codexHooks, .connect): return review(item)
+        case (.tmux, .installTmux), (.tmux, .stillInstalling): install()
         case (.tmux, .needsBrew): sources.openURL(Self.brewPage)
         case (.tmux, .installing): sources.showTerminal()
         case (.tmux, .turnOn):
@@ -221,13 +248,45 @@ final class SetupModel {
         default: break
         }
         forgetFixed()
+        return false
+    }
+
+    private func review(_ item: SetupItem) -> Bool {
+        let hasReview: Bool
+        if item == .codexHooks {
+            sources.codex.reviewHooksInSettings()
+            hasReview = sources.codex.hooksReview != nil
+            if !hasReview { sources.codex.hooksShownInSettings() }
+        } else {
+            sources.sessions.reviewHooksInSettings()
+            hasReview = sources.sessions.hooksReview != nil
+            if !hasReview { sources.sessions.hooksShownInSettings() }
+        }
+        connectProblems[item] = problem(of: item)
+        return hasReview
+    }
+
+    private func problem(of item: SetupItem) -> String? {
+        switch item {
+        case let .hooks(account): sources.sessions.connectProblem(of: account)
+        case .codexHooks: sources.codex.hooksError
+        default: nil
+        }
+    }
+
+    /// The files may be in order by now.
+    private func planAgain() {
+        guard !connectProblems.isEmpty else { return }
+        _ = sources.sessions.planReview(.connect)
+        _ = sources.codex.planReview(.connect)
+        for item in connectProblems.keys { connectProblems[item] = problem(of: item) }
     }
 
     /// In Terminal, so that one sees what runs.
     private func install() {
         guard let brew = sources.facts.brew() else { return lookForTmux() }
         let since = sources.now()
-        (installingSince, terminalFailed) = (since, false)
+        (installingSince, canRetry, terminalFailed) = (since, false, false)
         Task { [launcher = sources.launcher] in
             guard await !launcher.open("\(ShellCommand.quoted(brew)) install tmux"), installingSince == since else { return }
             (installingSince, terminalFailed) = (nil, true)
@@ -238,21 +297,21 @@ final class SetupModel {
 
     /// The line's ×: until something else goes missing, or one of these does again once it was there.
     func hideLine() {
-        setHidden(hidden.union(missing.map(\.name)))
+        setHidden(hidden.union(missing.compactMap(\.missingKind)))
     }
 
     private func forgetFixed() {
         guard !hidden.isEmpty else { return }
-        let rows = rows
-        // One of several accounts keeps its name hidden.
-        let fixed = Set(rows.filter { $0.step == .done }.map(\.item.name)).subtracting(rows.filter { $0.step != .done }.map(\.item.name))
+        let known = rows.filter { $0.step != .unknown }
+        // One of several accounts keeps their kind hidden.
+        let fixed = Set(known.flatMap(\.item.kinds)).subtracting(known.compactMap(\.missingKind))
         setHidden(hidden.subtracting(fixed))
     }
 
-    private func setHidden(_ names: Set<String>) {
-        guard names != hidden else { return }
-        hidden = names
-        store.saveSetupHidden(names)
+    private func setHidden(_ kinds: Set<String>) {
+        guard kinds != hidden else { return }
+        hidden = kinds
+        store.saveSetupHidden(kinds)
     }
 
     /// The card is about to open.

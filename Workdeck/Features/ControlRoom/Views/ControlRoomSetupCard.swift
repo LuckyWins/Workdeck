@@ -104,8 +104,7 @@ struct ControlRoomSetupCard: View {
     }
 
     private func act(on row: SetupRow) {
-        model.act(on: row.item)
-        guard row.step == .connect else { return }
+        guard model.act(on: row.item) else { return }
         // The review waits in Settings, as it does after the popover's switch.
         if let opener {
             opener()
@@ -123,7 +122,7 @@ struct ControlRoomSetupCard: View {
                 .font(.system(size: size, weight: .bold))
                 .foregroundStyle(Color(nsColor: Metrics.text))
                 .accessibilityAddTraits(.isHeader)
-            Text(verbatim: Words.setupLeft(model.left, of: rows.count))
+            Text(verbatim: Words.setupLeft(model.left, of: rows.count, isAllSet: model.isAllSet))
                 .font(.system(size: 13))
                 .foregroundStyle(Color(nsColor: Metrics.note))
         }
@@ -146,9 +145,10 @@ struct ControlRoomSetupCard: View {
 
     private func note(of row: SetupRow) -> Text {
         if row.item == .launchAtLogin, row.step == .turnOn, let problem = model.launchProblem { return Text(verbatim: problem) }
+        if row.step == .connect, let problem = model.connectProblem(of: row.item) { return Text(verbatim: problem) }
         if row.step == .installTmux, model.terminalFailed { return Text(verbatim: Words.setupTerminalFailed) }
         let note = Words.setupNote(row, userName: model.userName, isRemoteLoginOn: model.isRemoteLoginOn)
-        guard row.step == .installing, let command = note.range(of: Words.setupInstallCommand) else { return Text(verbatim: note) }
+        guard row.step == .installing || row.step == .stillInstalling, let command = note.range(of: Words.setupInstallCommand) else { return Text(verbatim: note) }
         let code = Text(verbatim: Words.setupInstallCommand).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Color(nsColor: Metrics.text))
         return Text("\(Text(verbatim: String(note[..<command.lowerBound])))\(code)")
     }
@@ -258,7 +258,7 @@ struct ControlRoomSetupStep: View {
         .background(RoundedRectangle(cornerRadius: ControlRoomChoiceMetrics.radius, style: .continuous).fill(Color(nsColor: Metrics.box)))
     }
 
-    private var isMain: Bool { step != .installing && step != .needsBrew }
+    private var isMain: Bool { ![.installing, .stillInstalling, .needsBrew].contains(step) }
 
     private var mark: some View {
         ZStack {

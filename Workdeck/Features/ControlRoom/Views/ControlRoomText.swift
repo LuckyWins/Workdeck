@@ -151,7 +151,9 @@ nonisolated enum ControlRoomText {
 
     /// The setup card (other Macs clarity spec §6, 0Y) and the line under the list.
     static let setupTitle = "Set up Control Room"
-    static func setupLeft(_ left: Int, of rows: Int) -> String { "\(left) of \(rows) left. It checks again as you come back to this window." }
+    static func setupLeft(_ left: Int, of rows: Int, isAllSet: Bool = false) -> String {
+        (isAllSet ? "All set." : "\(left) of \(rows) left.") + " It checks again as you come back to this window."
+    }
     static let setupChats = "Chats on this Mac"
     static let setupOthers = "See this Mac from your others"
     static let setupAgain = "Open it any time: Settings → General, or the line under the list."
@@ -176,7 +178,7 @@ nonisolated enum ControlRoomText {
         case (.hooks, .connect), (.codexHooks, .connect): "Session hooks are off: its chats do not show anywhere"
         case (.tmux, .installTmux): "Not installed. Terminals, answering and other Macs need it"
         case (.tmux, .needsBrew): "Needs Homebrew, a free installer for tools like this. Install it from brew.sh, then come back"
-        case (.tmux, .installing): "Installing in Terminal: \(setupInstallCommand)"
+        case (.tmux, .installing), (.tmux, .stillInstalling): "Installing in Terminal: \(setupInstallCommand)"
         case (.tmux, .turnOn): "Installed. Run chats in it"
         case (.tmux, .done): "Chats run in it"
         case (.remoteLogin, .openSharing(notAllowed: false)): "Off. Other Macs connect through it"
@@ -199,6 +201,7 @@ nonisolated enum ControlRoomText {
         case .installTmux: "Install tmux…"
         case .needsBrew: "Open brew.sh"
         case .installing: "Show"
+        case .stillInstalling: addMacTryAgain
         case .turnOn: "Turn On"
         case .openSharing: "Open Settings"
         }

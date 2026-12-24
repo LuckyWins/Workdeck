@@ -72,6 +72,35 @@ struct ControlRoomCardActions {
     let onConfirm: () -> Void
 }
 
+/// The rows of a card that scrolls fade into it at their lower edge while there are more under it, as the quick notes list
+/// does. The scroller shows only as one scrolls.
+private struct ControlRoomCardFade: ViewModifier {
+    /// 0 with nothing under the edge, 1 once that is as tall as the fade.
+    @State private var strength = 0.0
+
+    private static let height: CGFloat = 30
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: Double.self) { scroll in
+                let under = scroll.contentSize.height - scroll.visibleRect.maxY
+                return under > ScrollCue.tolerance ? min(under / Self.height, 1) : 0
+            } action: { _, new in
+                strength = new
+            }
+            .overlay(alignment: .bottom) {
+                let color = Color(nsColor: ControlRoomDialogCardMetrics.background)
+                LinearGradient(colors: [color.opacity(0), color], startPoint: .top, endPoint: .bottom)
+                    .frame(height: Self.height)
+                    // Beside the card's border.
+                    .padding(.horizontal, 1)
+                    .opacity(strength)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+    }
+}
+
 /// What the window takes from a card it shows.
 struct ControlRoomCardHost {
     let onTakeKeyboard: (ControlRoomPickerKeyboard) -> Void
@@ -167,6 +196,7 @@ struct ControlRoomDialogCard<Content: View, Buttons: View>: View {
                     .scrollDisabled(over != nil)
                     // The scroller stays clear of the card's round corner.
                     .contentMargins(.top, Metrics.cornerRadius, for: .scrollIndicators)
+                    .modifier(ControlRoomCardFade())
             } else {
                 rows
             }

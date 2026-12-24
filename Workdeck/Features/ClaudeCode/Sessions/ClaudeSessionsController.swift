@@ -229,6 +229,14 @@ final class ClaudeSessionsController {
         asksForHooksInSettings = true
     }
 
+    /// Why the last plan has nothing for this account: its own file or folder, or main's file, which every account waits for.
+    func connectProblem(of account: String) -> String? {
+        if let hooksError { return hooksError }
+        guard let entry = extraConnectors[account], !sharesMainSettings(entry.directory) else { return nil }
+        guard FileManager.default.fileExists(atPath: entry.directory.path) else { return Self.folderMissing }
+        return instanceHooks[account]?.error
+    }
+
     /// Settings shows them now.
     func hooksShownInSettings() {
         asksForHooksInSettings = false
@@ -383,6 +391,8 @@ final class ClaudeSessionsController {
             : InstanceHooks(status: connector.status, error: nil)
     }
 
+    private static let folderMissing = "Folder missing"
+
     /// Writing `--instance` into the main file would tag every main session with this instance.
     private func sharesMainSettings(_ directory: URL) -> Bool {
         ClaudeSettingsFile.isSameFile(directory.appending(path: "settings.json"), as: mainSettingsURL)
@@ -395,7 +405,7 @@ final class ClaudeSessionsController {
             return
         }
         guard FileManager.default.fileExists(atPath: entry.directory.path) else {
-            instanceHooks[name] = InstanceHooks(status: .notConnected, error: "Folder missing")
+            instanceHooks[name] = InstanceHooks(status: .notConnected, error: Self.folderMissing)
             return
         }
         do {

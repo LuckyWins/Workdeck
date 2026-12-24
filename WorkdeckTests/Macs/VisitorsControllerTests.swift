@@ -7,15 +7,18 @@ import Testing
 private nonisolated final class FakeHostKeys: HostKeyReading {
     static let ed25519 = SSHKeyPair(seed: Data(64..<96))!.publicKey
 
-    private let state = Mutex<(keys: [SSHPublicKey]?, count: Int)>(([ed25519], 0))
+    private let state = Mutex<(keys: [SSHPublicKey]?, count: Int, fails: Bool)>(([ed25519], 0, false))
 
     var count: Int { state.withLock { $0.count } }
 
-    func set(_ keys: [SSHPublicKey]?) { state.withLock { $0.keys = keys } }
+    func set(_ keys: [SSHPublicKey]?) { state.withLock { ($0.keys, $0.fails) = (keys, false) } }
+    /// Could not look.
+    func fail() { state.withLock { $0.fails = true } }
 
-    func read() async -> [SSHPublicKey]? {
-        state.withLock { state in
+    func read() async throws -> [SSHPublicKey]? {
+        try state.withLock { state in
             state.count += 1
+            if state.fails { throw HostKeysUnread() }
             return state.keys
         }
     }
@@ -969,6 +972,26 @@ struct VisitorsControllerTests {
         #expect(hostKeys.count == 3)
     }
 
+    /// Whoever asks what is so now, the setup card, gets no kept answer.
+    @Test func aFreshLookPassesOverTheKeptKeys() async {
+        await controller.refresh()
+        hostKeys.set(nil)
+        await controller.refresh(isFresh: true)
+        #expect(controller.isRemoteLoginOn == false && hostKeys.count == 2)
+    }
+
+    /// Not off: only that nothing answers says so.
+    @Test func aFailedLookSaysNothingOfRemoteLogin() async {
+        await controller.refresh()
+        hostKeys.fail()
+        await controller.refresh(isFresh: true)
+        #expect(controller.isRemoteLoginOn == nil)
+        #expect(await controller.hello().hostKeys.isEmpty)
+        #expect(await controller.invite() == .failure(.failed))
+        hostKeys.set(nil)
+        #expect(await controller.invite() == .failure(.remoteLoginOff))
+    }
+
     /// The first look has macOS make the keys, and may come before they all are there. An invitation needs the ed25519 one.
     @Test func aScanWithoutTheEd25519KeyIsNotKept() async throws {
         let blob = Data([0, 0, 0, 7]) + Data("ssh-rsa".utf8) + Data([0, 0, 0, 1, 3])
@@ -1000,23 +1023,55 @@ struct VisitorsControllerTests {
     /// Another user of this Mac may listen on the port while Remote Login is off.
     @Test func onlyAKeyOfThisMacsOwnCounts() async throws {
         let own = FakeHostKeys.ed25519, foreign = SSHKeyPair(seed: Data(96..<128))!.publicKey
-        func scan(_ keys: [SSHPublicKey]) async -> [SSHPublicKey]? {
+        func scan(_ keys: [SSHPublicKey]) async throws -> [SSHPublicKey]? {
             let lines = keys.map { "127.0.0.1 \($0.line)\n" }.joined()
             let runner = FakeProcessRunner(ProcessResult(exitCode: 0, stdout: Data(lines.utf8), timedOut: false))
-            return await LoopbackHostKeys(runner: runner, folder: home).read()
+            return try await LoopbackHostKeys(runner: runner, folder: home, refuses: { false }).read()
         }
-        #expect(await scan([own]) == nil)
+        await #expect(throws: HostKeysUnread.self) { try await scan([own]) }
         try Data((own.line + " \n").utf8).write(to: home.appending(path: "ssh_host_ed25519_key.pub"))
         // Not a host's key.
         try Data(foreign.line.utf8).write(to: home.appending(path: "id_ed25519.pub"))
-        #expect(await scan([own]) == [own])
-        #expect(await scan([foreign, own]) == [own])
-        #expect(await scan([foreign]) == nil)
+        #expect(try await scan([own]) == [own])
+        #expect(try await scan([foreign, own]) == [own])
+        await #expect(throws: HostKeysUnread.self) { try await scan([foreign]) }
+    }
+
+    /// A scan that ran out of its time, or never began, has no keys either: it is off only when the port refuses.
+    @Test func offIsAPortThatRefuses() async throws {
+        for result in [ProcessResult(exitCode: 1, stdout: Data(), timedOut: false), ProcessResult(exitCode: -1, stdout: Data(), timedOut: false),
+                       ProcessResult(exitCode: 15, stdout: Data(), timedOut: true)] {
+            let runner = FakeProcessRunner(result)
+            #expect(try await LoopbackHostKeys(runner: runner, folder: home, refuses: { true }).read() == nil)
+            await #expect(throws: HostKeysUnread.self) { try await LoopbackHostKeys(runner: runner, folder: home, refuses: { false }).read() }
+        }
+    }
+
+    /// A port of the test's own: taken it answers, given back it refuses. One that is bound without listening gives no answer.
+    @Test func aRefusalIsKnownFromAnAnswer() throws {
+        let listener = socket(AF_INET, SOCK_STREAM, 0)
+        var isOpen = true
+        defer { if isOpen { close(listener) } }
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        var size = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let bound = withUnsafeMutablePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(listener, $0, size) == 0 && getsockname(listener, $0, &size) == 0 }
+        }
+        try #require(bound)
+        let port = UInt16(bigEndian: address.sin_port)
+        #expect(!LoopbackHostKeys.refuses(port: port))
+        try #require(listen(listener, 1) == 0)
+        #expect(!LoopbackHostKeys.refuses(port: port))
+        close(listener)
+        isOpen = false
+        #expect(LoopbackHostKeys.refuses(port: port))
     }
 
     @Test func theScanIsOfTheLoopbackOnly() async {
         let runner = FakeProcessRunner(ProcessResult(exitCode: 0, stdout: Data("127.0.0.1 \(FakeHostKeys.ed25519.line)\n".utf8), timedOut: false))
-        _ = await LoopbackHostKeys(runner: runner, folder: home).read()
+        _ = try? await LoopbackHostKeys(runner: runner, folder: home, refuses: { false }).read()
         #expect(runner.lastCall?.0.path == "/usr/bin/ssh-keyscan")
         #expect(runner.lastCall?.1 == ["-T", "3", "127.0.0.1"])
     }

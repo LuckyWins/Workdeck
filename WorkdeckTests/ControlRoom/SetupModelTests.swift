@@ -70,8 +70,8 @@ final class SetupFixture {
         frontmostBundleID: { nil }, home: testTitleHome
     )
 
-    init(isRemoteLoginOn: Bool = true) {
-        macs = FakeMacs(isRemoteLoginOn: isRemoteLoginOn)
+    init(isRemoteLoginOn: Bool = true, hostKeys: ChangingHostKeys? = nil) {
+        macs = FakeMacs(isRemoteLoginOn: isRemoteLoginOn, hostKeys: hostKeys)
     }
 
     /// The key, as `defaults delete` and `docs/testing.md` name it.
@@ -104,6 +104,7 @@ final class SetupFixture {
         let connector = FakeHooksConnector()
         connector.status = status
         extraHooks[name] = connector
+        try? FileManager.default.createDirectory(at: room.root.appending(path: ".claude-\(name)"), withIntermediateDirectories: true)
         accounts.append(name)
         sessions.setInstances([.extra(named: name, home: room.root)])
     }
@@ -387,6 +388,32 @@ struct SetupModelTests {
         #expect(step(of: .remoteLogin, in: other) == .openSharing(notAllowed: false))
     }
 
+    /// A look within the minute sees what changed; one that failed says neither on nor off.
+    @Test func remoteLoginIsLookedAtAnew() async {
+        let keys = ChangingHostKeys(), setup = SetupFixture(hostKeys: keys), model = setup.model()
+        await model.refresh()
+        #expect(step(of: .remoteLogin, in: model) == .done)
+        keys.set(.success(nil))
+        await model.refresh()
+        #expect(step(of: .remoteLogin, in: model) == .openSharing(notAllowed: false))
+        keys.set(.failure(HostKeysUnread()))
+        await model.refresh()
+        let row = model.rows.first { $0.item == .remoteLogin }
+        #expect(row?.step == .unknown)
+        #expect(row.map { Text.setupNote($0, isRemoteLoginOn: model.isRemoteLoginOn) } == "Not known yet")
+    }
+
+    /// Asking macOS for the login item stops the app for a moment: only where it shows.
+    @Test func theLineAsksForTheLoginItemOnlyWhereItCounts() async throws {
+        let model = setup.model()
+        setup.login.status = .enabled
+        await model.refresh(all: false)
+        #expect(!setup.app.launchAtLogin)
+        try await setup.letAMacIn()
+        await model.refresh(all: false)
+        #expect(setup.app.launchAtLogin)
+    }
+
     /// System Settings changes it too.
     @Test func launchAtLoginIsTheLoginItems() async {
         let model = setup.model()
@@ -405,7 +432,18 @@ struct SetupModelTests {
         let model = setup.model()
         await model.refresh()
         #expect(model.left == 2 && model.rows.count == 5)
-        #expect(Text.setupLeft(model.left, of: model.rows.count) == "2 of 5 left. It checks again as you come back to this window.")
+        #expect(Text.setupLeft(model.left, of: model.rows.count, isAllSet: model.isAllSet) == "2 of 5 left. It checks again as you come back to this window.")
+        #expect(!model.isAllSet)
+        // What is not known is not set.
+        setup.settings.runsTerminalChatsInTmux = true
+        setup.codexHooks.status = .connected
+        setup.codex.reviewHooksConnect()
+        await model.refresh()
+        #expect(model.left == 0 && !model.isAllSet)
+        setup.facts[\.access] = .allowed
+        await model.refresh()
+        #expect(model.isAllSet)
+        #expect(Text.setupLeft(0, of: 5, isAllSet: true) == "All set. It checks again as you come back to this window.")
     }
 
     // MARK: What the buttons do
@@ -432,6 +470,45 @@ struct SetupModelTests {
         #expect(setup.launcher.commands.isEmpty && setup.pages.isEmpty)
     }
 
+    /// No review comes of settings that cannot be read, or of a folder that is gone: the row says why, until it is so no more.
+    @Test func aRowSaysWhyThereIsNoReview() async throws {
+        setup.connectHooks()
+        setup.addAccount("work", hooks: .notConnected)
+        let work = SetupItem.hooks(account: "work"), hooks = try #require(setup.extraHooks["work"])
+        hooks.planError = ClaudeConnectorError.invalidSettings
+        let model = setup.model()
+        await model.refresh()
+        #expect(model.connectProblem(of: work) == nil)
+        #expect(!model.act(on: work))
+        #expect(model.connectProblem(of: work)?.contains("settings.json") == true && model.connectProblem(of: .hooks(account: "main")) == nil)
+        #expect(!setup.sessions.asksForHooksInSettings, "Settings would scroll to it the next time")
+        await model.refresh()
+        #expect(model.connectProblem(of: work) != nil, "still so")
+        hooks.planError = nil
+        hooks.plan = sampleChange("work")
+        await model.refresh()
+        #expect(model.connectProblem(of: work) == nil)
+        #expect(model.act(on: work) && setup.sessions.hooksReview != nil)
+        setup.sessions.cancelHooksReview()
+        try FileManager.default.removeItem(at: setup.room.root.appending(path: ".claude-work"))
+        #expect(!model.act(on: work))
+        #expect(model.connectProblem(of: work) == "Folder missing")
+    }
+
+    /// Main's file comes first: with it broken there is no review for any account. Codex's is its own.
+    @Test func aBrokenMainFileIsSaidOnTheRowPressed() async {
+        setup.facts[\.hasCodex] = true
+        setup.hooks.planError = ClaudeConnectorError.invalidSettings
+        setup.codexHooks.planError = ClaudeConnectorError.invalidSettings
+        let model = setup.model()
+        await model.refresh()
+        for item in [SetupItem.hooks(account: "main"), .codexHooks] {
+            #expect(!model.act(on: item))
+            #expect(model.connectProblem(of: item) == ClaudeConnectorError.invalidSettings.localizedDescription)
+        }
+        #expect(!setup.codex.asksForHooksInSettings)
+    }
+
     /// Terminal runs it with the `brew` that was found; "Show" brings Terminal forward and starts nothing.
     @Test func installOpensTerminalAndWaits() async {
         setup.room.tmux.isAvailable = false
@@ -443,9 +520,12 @@ struct SetupModelTests {
         #expect(setup.launcher.commands == ["'/opt/homebrew/bin/brew' install tmux"])
         model.act(on: .tmux)
         #expect(setup.terminalShown == 1 && setup.launcher.commands.count == 1)
-        setup.now += 14 * 60 + 59
-        await model.refresh()
+        setup.now += 59
+        model.lookForTmux()
         #expect(step(of: .tmux, in: model) == .installing)
+        setup.now += 14 * 60
+        await model.refresh()
+        #expect(step(of: .tmux, in: model) == .stillInstalling)
         setup.now += 1
         model.lookForTmux()
         #expect(step(of: .tmux, in: model) == .installTmux && !model.isInstalling, "15 minutes are over")
@@ -453,6 +533,25 @@ struct SetupModelTests {
         setup.room.tmux.isAvailable = true
         model.lookForTmux()
         #expect(step(of: .tmux, in: model) == .turnOn && !model.isInstalling)
+    }
+
+    /// After a minute the installation may have failed, or its window be closed: the same again, in a window of its own.
+    @Test func afterAMinuteItCanBeTriedAgain() async {
+        setup.room.tmux.isAvailable = false
+        let model = setup.model()
+        await model.refresh()
+        model.act(on: .tmux)
+        await ControlRoomGridViewsTests.expectSoon { setup.launcher.commands.count == 1 }
+        setup.now += 60
+        model.lookForTmux()
+        #expect(step(of: .tmux, in: model) == .stillInstalling && model.isInstalling)
+        #expect(Text.setupButton(.stillInstalling) == "Try Again")
+        #expect(Text.setupNote(SetupRow(item: .tmux, step: .stillInstalling)) == "Installing in Terminal: brew install tmux")
+        model.act(on: .tmux)
+        await ControlRoomGridViewsTests.expectSoon { setup.launcher.commands.count == 2 }
+        #expect(setup.launcher.commands == Array(repeating: "'/opt/homebrew/bin/brew' install tmux", count: 2) && setup.terminalShown == 0)
+        // A minute of its own.
+        #expect(step(of: .tmux, in: model) == .installing)
     }
 
     @Test func aTerminalThatDoesNotOpenInstallsNothing() async {
@@ -538,7 +637,7 @@ struct SetupModelTests {
         var model = setup.model()
         await model.refresh()
         model.hideLine()
-        #expect(model.firstMissing == nil && setup.defaults.stringArray(forKey: "controlRoom.setup.hidden") == ["hooks"])
+        #expect(model.firstMissing == nil && setup.defaults.stringArray(forKey: "controlRoom.setup.hidden") == ["hooks", "hooks.extra"])
         // The next launch.
         model = setup.model()
         await model.refresh()
@@ -549,6 +648,42 @@ struct SetupModelTests {
         setup.room.tmux.isAvailable = true
         await model.refresh()
         #expect(model.firstMissing == nil)
+    }
+
+    /// Main's hooks hide all chats, another account's only its own: hiding the one is not hiding the other, either way.
+    @Test func mainsHooksAreApartFromAnothers() async {
+        setup.setUpChats()
+        setup.addAccount("secret-client", hooks: .notConnected)
+        let model = setup.model()
+        await model.refresh()
+        #expect(model.firstMissing == .hooks(account: "secret-client"))
+        model.hideLine()
+        #expect(model.firstMissing == nil && setup.store.loadSetupHidden() == ["hooks.extra"])
+        setup.hooks.status = .notConnected
+        await model.refresh()
+        #expect(model.firstMissing == .hooks(account: "main"))
+        model.hideLine()
+        setup.hooks.status = .connected
+        await model.refresh()
+        #expect(model.firstMissing == nil && setup.store.loadSetupHidden() == ["hooks.extra"], "main's was fixed, the other's was not")
+    }
+
+    /// Not installed, and installed with the chats not in it, are two things.
+    @Test func tmuxMissingIsApartFromNotRunIn() async {
+        setup.connectHooks()
+        setup.room.tmux.isAvailable = false
+        let model = setup.model()
+        await model.refresh()
+        model.hideLine()
+        #expect(model.firstMissing == nil)
+        setup.room.tmux.isAvailable = true
+        await model.refresh()
+        #expect(model.firstMissing == .tmux && setup.store.loadSetupHidden().isEmpty)
+        model.hideLine()
+        #expect(model.firstMissing == nil && setup.store.loadSetupHidden() == ["tmux.off"])
+        setup.room.tmux.isAvailable = false
+        await model.refresh()
+        #expect(model.firstMissing == .tmux)
     }
 
     /// Hidden with all that was missing then; what was fixed and breaks anew is news.

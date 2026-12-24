@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 @testable import Workdeck
 
 /// This Mac as other Macs hear of it.
@@ -17,6 +18,14 @@ nonisolated struct SetHostKeys: HostKeyReading {
     let keys: [SSHPublicKey]?
 
     func read() async -> [SSHPublicKey]? { keys }
+}
+
+/// The host's keys as the test last set them.
+nonisolated final class ChangingHostKeys: HostKeyReading {
+    private let kept = Mutex<Result<[SSHPublicKey]?, HostKeysUnread>>(.success([SSHKeyPair().publicKey]))
+
+    func set(_ keys: Result<[SSHPublicKey]?, HostKeysUnread>) { kept.withLock { $0 = keys } }
+    func read() async throws -> [SSHPublicKey]? { try kept.withLock { $0 }.get() }
 }
 
 /// Remote Login is off, and how often that was looked for.

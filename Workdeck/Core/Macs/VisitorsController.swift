@@ -118,7 +118,7 @@ final class VisitorsController: VisitorsControlling {
     @ObservationIgnored private var invited: (id: String, end: Task<Void, Never>)?
     @ObservationIgnored private var renamedAt: [MacID: Date] = [:]
     @ObservationIgnored private var keptHostKeys: (keys: [SSHPublicKey], at: Date)?
-    @ObservationIgnored private var readingHostKeys: Task<[SSHPublicKey]?, Never>?
+    @ObservationIgnored private var readingHostKeys: Task<[SSHPublicKey]?, any Error>?
 
     init(
         store: MacsStore, facts: any MacFacts, keys: AuthorizedKeys, hostKeys: any HostKeyReading,
@@ -153,11 +153,11 @@ final class VisitorsController: VisitorsControlling {
         links.keys.forEach(endLink)
     }
 
-    /// What changed outside of Workdeck: the lines, which are the list, and Remote Login.
-    func refresh() async {
+    /// What changed outside of Workdeck: the lines, which are the list, and Remote Login; `isFresh` passes over the kept keys.
+    func refresh(isFresh: Bool = false) async {
         for link in links.values where mayLink(link.id, key: link.key) == .notPaired { endLink(link.id) }
         updateList()
-        _ = await currentHostKeys()
+        _ = await currentHostKeys(isFresh: isFresh)
     }
 
     func hello() async -> MacHello {
@@ -376,7 +376,7 @@ final class VisitorsController: VisitorsControlling {
     // MARK: Invitations
 
     func invite() async -> Result<OpenInvitation, LinkRefusal> {
-        guard let hostKeys = await currentHostKeys() else { return .failure(.remoteLoginOff) }
+        guard let hostKeys = await currentHostKeys() else { return .failure(isRemoteLoginOn == false ? .remoteLoginOff : .failed) }
         guard isRunning, let hostKey = hostKeys.first(where: { $0.type == SSHPublicKey.ed25519 }) else { return .failure(.failed) }
         cancelInvitation()
         let id = String(format: "%016llx", UInt64.random(in: .min ... .max))
@@ -431,12 +431,17 @@ final class VisitorsController: VisitorsControlling {
 
     /// Kept for a minute, as macOS runs its key maker at each look. That nothing answered is not kept: Remote Login may be
     /// turned on any moment. Nor is a list without an ed25519 key: the first look may come before macOS has made them all.
-    private func currentHostKeys() async -> [SSHPublicKey]? {
-        if let keptHostKeys, abs(now().timeIntervalSince(keptHostKeys.at)) < Self.hostKeysLimit { return keptHostKeys.keys }
-        let reading = readingHostKeys ?? Task { [hostKeys] in await hostKeys.read() }
+    private func currentHostKeys(isFresh: Bool = false) async -> [SSHPublicKey]? {
+        if !isFresh, let keptHostKeys, abs(now().timeIntervalSince(keptHostKeys.at)) < Self.hostKeysLimit { return keptHostKeys.keys }
+        let reading = readingHostKeys ?? Task { [hostKeys] in try await hostKeys.read() }
         readingHostKeys = reading
-        let keys = await reading.value
+        let look = await reading.result
         readingHostKeys = nil
+        // One that failed says nothing of Remote Login.
+        guard case .success(let keys) = look else {
+            (keptHostKeys, isRemoteLoginOn) = (nil, nil)
+            return nil
+        }
         let isWhole = keys?.contains { $0.type == SSHPublicKey.ed25519 } ?? false
         keptHostKeys = isWhole ? keys.map { ($0, now()) } : nil
         isRemoteLoginOn = keys != nil

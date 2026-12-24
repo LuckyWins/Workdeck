@@ -65,6 +65,13 @@ struct ControlRoomSetupCardTests {
                 last = line.frame.minY
             }
             #expect(lines.contains { $0.shows("Open Control Room") })
+            // The three cards side by side.
+            let first = try #require(lines.first { $0.shows("One chat for all agents") })
+            for text in ["Terminals side by side", "Tests on your fastest Mac"] {
+                let title = try #require(lines.first { $0.shows(text) }, "no \(text)")
+                #expect(abs(title.frame.midY - first.frame.midY) < 4 && title.frame.minX > first.frame.maxX)
+            }
+            #expect(try Self.isChecked("4 chats found in 2 repositories", in: window))
         }
     }
 
@@ -88,16 +95,20 @@ struct ControlRoomSetupCardTests {
         setup.room.tmux.isAvailable = false
         setup.facts[\.brew] = nil
         setup.facts[\.access] = .notAllowed
-        for size in [CGSize(width: 1400, height: 900), CGSize(width: ControlRoomWindow.minWidth, height: 900)] {
-            try await showWindow(size) { window, _, _ in
+        // As wide as first run's, and one taller than any screen, so that nothing of it is under the fold.
+        for (size, isFirstRun) in [(CGSize(width: 1400, height: 900), false), (CGSize(width: ControlRoomWindow.minWidth, height: 900), false),
+                                   (CGSize(width: 1400, height: 1200), true)] {
+            setup.defaults.removeObject(forKey: "controlRoom.welcomeShown")
+            try await showWindow(size, isFirstRun: isFirstRun) { window, _, grid in
                 let card = try #require(Views.shownCardFrame(in: window))
                 let lines = try Self.lines(inTheCardOf: window)
-                for text in [name, "do not show anywhere", "then come back", "not among those it lets in", "until Workdeck is opened"] {
-                    // Its last words may be on a line of their own.
-                    let end = String(text.split(separator: " ").last!)
-                    let shown = lines.filter { $0.shows(end) }
-                    #expect(!shown.isEmpty, "no \(text): \(lines.map(\.text))")
+                let read = lines.map(\.text).joined(separator: " ")
+                // Every word of every row's second line, wherever it breaks.
+                for row in try #require(grid.setup).rows {
+                    let words = Text.setupNote(row, userName: "sam.rivers").split(separator: " ").filter { $0.count > 3 && $0.allSatisfy(\.isLetter) }
+                    for word in words { #expect(read.contains(word), "no \(word) of \(row.item): \(read)") }
                 }
+                #expect(read.contains(name))
                 for button in ["Connect…, Claude Code · \(name)", "Open brew.sh", "Open Settings", "Turn On, Launch at login"] {
                     let stop = try #require(Cards.stop(button, in: window), "no \(button)").frameInContent
                     #expect(stop.maxX <= card.maxX - 22, "\(button) reaches past its row")
@@ -146,6 +157,40 @@ struct ControlRoomSetupCardTests {
             #expect(try brightest("Tests on your fastest Mac") < 170)
             #expect(try brightest("One chat for all agents") > 200)
             #expect(try brightest("Terminals side by side") > 200)
+        }
+    }
+
+    /// In the least window first run's card shows its introduction and no row that is to do: its lower edge fades while there is
+    /// more under it, and is plain at the end.
+    @Test func theLowerEdgeFadesWhileThereIsMore() async throws {
+        try await showWindow(CGSize(width: ControlRoomWindow.minWidth, height: 600), isFirstRun: true) { window, _, _ in
+            let card = try #require(Views.shownCard(in: window))
+            let scroll = try #require(window.contentView.flatMap { Views.views(NSScrollView.self, in: $0).first { $0.frameInContent.intersects(card.frameInContent) && $0.documentView != nil && $0.frameInContent.width < 760 && $0.frameInContent.width > 500 } })
+            let document = try #require(scroll.documentView)
+            try #require(document.frame.height > scroll.contentView.bounds.height + 40)
+            /// How far the boxes' fill is from the card's own at the last points that scroll.
+            @MainActor func contrast(up: CGFloat) throws -> Int {
+                let pixels = try Cards.Pixels(window, dark: true), frame = scroll.frameInContent
+                return stride(from: frame.minX + 24, to: frame.maxX - 24, by: 2).map { x in
+                    let color = pixels.color(at: CGPoint(x: x, y: frame.maxY - up))
+                    return max(abs(color.red - 0x1F), abs(color.green - 0x20), abs(color.blue - 0x25))
+                }.max() ?? 0
+            }
+            @MainActor func move(to y: CGFloat) async {
+                scroll.contentView.scroll(to: CGPoint(x: 0, y: y))
+                scroll.reflectScrolledClipView(scroll.contentView)
+                await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
+            }
+            let end = document.frame.height - scroll.contentView.bounds.height
+            // Wherever it is but at the end, the last point is the card's.
+            for y in stride(from: 0, to: end - 31, by: 23) {
+                await move(to: y)
+                // White text shows through its last pixel a little; a box that is not covered is 8 from the card.
+                #expect(try contrast(up: 0.25) <= 4, "at \(y) of \(end)")
+            }
+            await move(to: end)
+            // The last row's box, 4 pt over the edge.
+            #expect(try contrast(up: 6) >= 6, "it still fades at the end")
         }
     }
 
@@ -249,6 +294,20 @@ struct ControlRoomSetupCardTests {
             await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
             #expect(try Self.isChecked("Session hooks are on", in: window))
             #expect(grid.dialogs.open != nil)
+        }
+    }
+
+    /// Its settings cannot be read: Settings would open on nothing.
+    @Test func connectWithoutAReviewSaysWhyOnTheRow() async throws {
+        setup.hooks.planError = ClaudeConnectorError.invalidSettings
+        try await showWindow { window, _, grid in
+            try Cards.press("Connect…", in: window)
+            let words = ClaudeConnectorError.invalidSettings.localizedDescription.split(separator: " ").filter { $0.count > 3 && $0.allSatisfy(\.isLetter) }
+            await Views.expectSoon("the row says nothing") {
+                let read = ((try? Self.lines(inTheCardOf: window)) ?? []).map(\.text).joined(separator: " ")
+                return words.allSatisfy(read.contains)
+            }
+            #expect(settingsWindow.opened.isEmpty && grid.dialogs.open != nil)
         }
     }
 
