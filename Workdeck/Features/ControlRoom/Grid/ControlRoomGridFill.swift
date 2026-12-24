@@ -34,17 +34,20 @@ nonisolated enum ControlRoomGridFill {
     }
 
     /// The pane Open puts a chat in (ruling C49): an automatic one that is empty, then ended; a shown pinned one that is
-    /// empty or ended (`freePinned`), before any chat is displaced; then the idlest automatic one, then the quietest
-    /// working one. `nil` when every pane is protected, waits on you, has no chat yet or shows a pinned chat.
+    /// empty or ended (`freePinned`), before any chat is displaced; then an automatic one whose Mac is away (`away`, its
+    /// sessions), which shows a last screen at most; then the idlest automatic one, then the quietest working one. `nil`
+    /// when every pane is protected, waits on you, has no chat yet or shows a pinned chat.
     static func paneForOpen(
         in grid: ControlRoomGrid,
         chats: [String: ControlRoomTmuxChat],
         ended: Set<String>,
+        away: Set<String> = [],
         protected: Set<Int>
     ) -> Int? {
         let slots = grid.automaticSlots.filter { !protected.contains($0) }
         if let slot = firstFree(slots, of: grid, ended: ended) { return slot }
         if let slot = freePinned(in: grid, ended: ended, protected: protected) { return slot }
+        if let slot = slots.first(where: { grid.session(in: $0).map(away.contains) ?? false }) { return slot }
         if let slot = idlest(in: grid, chats: chats, protected: protected, zoomed: nil) { return slot }
         return slots
             .compactMap { slot -> (Int, Date)? in

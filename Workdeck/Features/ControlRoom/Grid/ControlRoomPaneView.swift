@@ -32,16 +32,20 @@ nonisolated struct ControlRoomPaneLook: Equatable, Sendable, CustomStringConvert
 
     /// `chat`: the chat the session runs now (`isCurrent`), or the last one it ran (the gap after `/clear` until the new
     /// chat shows, or once the pane ended); `nil` while not known yet. `isRunning`: the pane has not ended (spec §5: its
-    /// client ended and its session is gone). Only a current chat has a state and a needs-you border; the keyboard's
+    /// client ended and its session is gone). `isOffline`: its Mac cannot be reached. Only a current chat has a state and a
+    /// needs-you border; the keyboard's
     /// blue wins over needs you's orange.
     static func make(
-        slot: Int, chat: ControlRoomTmuxChat?, hasKeyboard: Bool, isRunning: Bool, now: Date, isCurrent: Bool = true
+        slot: Int, chat: ControlRoomTmuxChat?, hasKeyboard: Bool, isRunning: Bool, now: Date, isCurrent: Bool = true,
+        isOffline: Bool = false
     ) -> ControlRoomPaneLook {
         let reads = isCurrent ? chat?.state : nil
         let state: (text: String, tint: ControlRoomTint)
         switch (isRunning, reads) {
         case (false, _):
             state = (ControlRoomText.paneEnded, .secondary)
+        case _ where isOffline:
+            state = (ControlRoomText.paneOffline, .secondary)
         case (true, .live(.working)?), (true, .live(.compacting)?):
             state = (ControlRoomText.paneWorking(since: chat?.since ?? now, now: now), .blue)
         case (true, .stopped(let stop)?):
@@ -74,8 +78,8 @@ nonisolated struct ControlRoomPaneLook: Equatable, Sendable, CustomStringConvert
     }
 
     /// What VoiceOver reads for the pane: "Pane 2, Workdeck, Review screen, working 22 min".
-    func spoken(isDetached: Bool) -> String {
-        (["Pane \(number)", project, title, state] + (isDetached ? [ControlRoomText.paneDetached] : []))
+    func spoken(isDetached: Bool, notice: String? = nil) -> String {
+        (["Pane \(number)", project, title, state] + (isDetached ? [ControlRoomText.paneDetached] : []) + [notice ?? ""])
             .filter { !$0.isEmpty }
             .joined(separator: ", ")
     }
@@ -109,9 +113,14 @@ nonisolated struct ControlRoomPaneTmux: Sendable {
     /// Looked up when the grid draws, as `WorkdeckTmuxController.isAvailable` is.
     let binary: @Sendable () -> URL?
     let socketName: String
+    /// The client of another Mac's chat.
+    var remote: ControlRoomRemoteClient = { ControlRoomPaneClient.remote(config: $0, mac: $1, session: $2) }
 
     static let installed = ControlRoomPaneTmux(binary: { WorkdeckTmuxController.installedTmux() }, socketName: WorkdeckTmux.socketName)
 }
+
+/// What shows a session of another Mac, by the file of that Mac's connection.
+typealias ControlRoomRemoteClient = @Sendable (_ config: URL, MacID, _ session: String) -> (executable: String, arguments: [String])
 
 extension EnvironmentValues {
     @Entry var controlRoomPaneTmux: ControlRoomPaneTmux = .installed
@@ -179,7 +188,8 @@ nonisolated enum ControlRoomPaneMetrics {
 /// live, also between two chats (the gap after `/clear`), whose header has no state then. While detached or ended the
 /// mouse stops above the terminal, whose client is gone (tmux's mouse and focus modes would send it bytes), and the
 /// pane has no keyboard's blue. A session restored at the opening that tmux may no longer run has no terminal until the
-/// first tmux read (`ControlRoomGridController.mayAttach`): only its header, as for a session with no chat.
+/// first tmux read (`ControlRoomGridController.mayAttach`): only its header, as for a session with no chat. A chat of another
+/// Mac runs `ssh` in place of the tmux client; while that Mac is away the last screen is dimmed under a strip that says so.
 struct ControlRoomSessionPane: View {
     let slot: Int
     let session: String
@@ -187,6 +197,7 @@ struct ControlRoomSessionPane: View {
     let controlRoom: ControlRoomController
     let tmux: URL
     let socketName: String
+    var remoteClient: ControlRoomRemoteClient = ControlRoomPaneTmux.installed.remote
 
     /// The chat the session ran last, for the header once the session ended. In memory while the pane shows.
     @State private var lastChat: ControlRoomTmuxChat?
@@ -197,18 +208,29 @@ struct ControlRoomSessionPane: View {
         let current = controlRoom.tmuxChats[session]
         let isEnded = grid.isEnded(session)
         let isDetached = grid.isDetached(session)
+        let place = grid.place(of: session)
         let look = look(current: current, isEnded: isEnded, now: controlRoom.now())
+        // Never this Mac's tmux with the name of a session there.
+        let showsScreen = grid.mayAttach(session) && (place == nil || remote != nil)
         VStack(spacing: 0) {
             TimelineView(.everyMinute) { _ in
                 ControlRoomPaneHeader(
                     look: self.look(current: current, isEnded: isEnded, now: controlRoom.now()), isZoomed: grid.zoomedSlot == slot,
                     isPinned: grid.isPinned(slot), onPick: { grid.togglePicker(for: slot) }, onZoom: { grid.toggleZoom(of: slot) },
                     onTogglePin: { grid.togglePin(slot) }, onClose: { [session] in Task { await grid.close(slot, session: session) } },
+                    closeHelp: grid.macName(of: session).map(ControlRoomText.paneCloseHelp(on:)) ?? ControlRoomText.paneCloseHelp,
                     limit: isEnded ? nil : current.flatMap(limitMark)
                 )
             }
-            if grid.mayAttach(session) {
-                terminal(isEnded: isEnded, isDetached: isDetached)
+            if showsScreen {
+                terminal(isEnded: isEnded, isDetached: isDetached, isAway: notice(of: place, showsScreen: true) != nil)
+                    .overlay(alignment: .bottom) {
+                        if let notice = notice(of: place, showsScreen: true) {
+                            ControlRoomPaneNotice(text: notice, isStrip: true, onTryNow: tryNow(for: place))
+                        }
+                    }
+            } else if let notice = notice(of: place, showsScreen: false) {
+                ControlRoomPaneNotice(text: notice, isStrip: false, onTryNow: tryNow(for: place))
             } else {
                 Color.clear
             }
@@ -221,25 +243,44 @@ struct ControlRoomSessionPane: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(look.spoken(isDetached: isDetached))
+        .accessibilityLabel(look.spoken(isDetached: isDetached, notice: notice(of: place, showsScreen: showsScreen)))
+    }
+
+    /// What a pane says while the Mac of its chat is away.
+    private func notice(of place: ControlRoomPanePlace?, showsScreen: Bool) -> String? {
+        switch place {
+        case let .connecting(mac): ControlRoomText.paneConnecting(to: mac)
+        case let .offline(mac, since): ControlRoomText.paneOffline(mac, screenOf: showsScreen ? since : nil, now: controlRoom.now())
+        case .attached, .gone, nil: nil
+        }
+    }
+
+    private func tryNow(for place: ControlRoomPanePlace?) -> (() -> Void)? {
+        if case .offline = place { { grid.tryMacNow(of: session) } } else { nil }
+    }
+
+    /// `nil` for a chat of this Mac.
+    private var remote: (executable: String, arguments: [String])? {
+        guard let there = MacChatID.split(session), let macs = grid.macs else { return nil }
+        return remoteClient(macs.controller.configURL(of: there.mac), there.mac, there.name)
     }
 
     /// The chat's terminal, with the overlay of a detached or ended pane. Each attach again (`attaches`) gives the
     /// terminal a new identity, and a new terminal attaches.
-    private func terminal(isEnded: Bool, isDetached: Bool) -> some View {
+    private func terminal(isEnded: Bool, isDetached: Bool, isAway: Bool) -> some View {
         let attempt = grid.attaches[session, default: 0]
         return ZStack {
             ControlRoomTerminalView(
-                session: session, tmux: tmux, socketName: socketName, focusRequested: grid.focusRequest == slot,
-                isHidden: grid.zoomedSlot.map { $0 != slot } ?? false,
+                session: session, tmux: tmux, socketName: socketName, remote: remote, focusRequested: grid.focusRequest == slot,
+                isHidden: isAway || grid.zoomedSlot.map { $0 != slot } ?? false,
                 onFirstResponder: { [session, attempt] in firstResponderChanged($0, session: session, attempt: attempt) },
                 onProcessEnd: { [session, attempt] in clientEnded(session, attempt: attempt) }, onFocusRequestEnded: focusRequestEnded
             )
             .id(attempt)
             .padding(.vertical, ControlRoomPaneMetrics.terminalVertical)
             .padding(.horizontal, ControlRoomPaneMetrics.terminalHorizontal)
-            .opacity(isEnded ? ControlRoomPaneMetrics.endedOpacity : 1)
-            .allowsHitTesting(!grid.endedClients.contains(session))
+            .opacity(isEnded || isAway ? ControlRoomPaneMetrics.endedOpacity : 1)
+            .allowsHitTesting(!isAway && !grid.endedClients.contains(session))
             if isDetached {
                 Button(action: attachAgain) {
                     Text(ControlRoomText.paneDetached)
@@ -252,7 +293,7 @@ struct ControlRoomSessionPane: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-            } else if isEnded {
+            } else if isEnded || isAway {
                 // The dimmed screen stays; clicks and the wheel stop here.
                 Color.clear
                     .contentShape(Rectangle())
@@ -274,8 +315,12 @@ struct ControlRoomSessionPane: View {
     private func look(current: ControlRoomTmuxChat?, isEnded: Bool, now: Date) -> ControlRoomPaneLook {
         ControlRoomPaneLook.make(
             slot: slot, chat: current ?? lastChat, hasKeyboard: grid.keyboardSlot == slot, isRunning: !isEnded, now: now,
-            isCurrent: current != nil
+            isCurrent: current != nil, isOffline: isOffline
         )
+    }
+
+    private var isOffline: Bool {
+        if case .offline = grid.place(of: session) { true } else { false }
     }
 
     /// The terminal took or left the keyboard: the grid's blue follows it while its client runs. Only the terminal the
@@ -286,7 +331,7 @@ struct ControlRoomSessionPane: View {
         let currentAttempt = grid.attaches[self.session, default: 0]
         guard Self.reportCounts(session: session, attempt: attempt, slot: slot, grid: grid.grid, currentAttempt: currentAttempt) else { return }
         if hasKeyboard, grid.showsCard { return }
-        if hasKeyboard, !grid.endedClients.contains(session) {
+        if hasKeyboard, !grid.endedClients.contains(session), !grid.isAway(session) {
             grid.keyboardSlot = slot
         } else if !hasKeyboard, grid.keyboardSlot == slot {
             grid.keyboardSlot = nil
@@ -320,6 +365,55 @@ struct ControlRoomSessionPane: View {
     /// A new terminal for the same session, with the keyboard: the click was in the pane.
     private func attachAgain() {
         grid.attachAgain(session)
+    }
+}
+
+/// What a pane says while the Mac of its chat is away (other Macs spec §6, 0Q): a strip at the foot of its last screen, or, with
+/// no screen, the words in its middle.
+struct ControlRoomPaneNotice: View {
+    let text: String
+    let isStrip: Bool
+    let onTryNow: (() -> Void)?
+
+    var body: some View {
+        if isStrip {
+            HStack(spacing: 8) {
+                Circle()
+                    .strokeBorder(Color(nsColor: ControlRoomMacRow.offlineRing), lineWidth: 1.5)
+                    .frame(width: ControlRoomMacRow.dotSize, height: ControlRoomMacRow.dotSize)
+                words
+                Spacer(minLength: 0)
+                button
+            }
+            .padding(.vertical, 8)
+            .padding(.horizontal, 11)
+            .background(Color(nsColor: ControlRoomPaneMetrics.header))
+            .overlay(alignment: .top) {
+                Rectangle().fill(Color(nsColor: .separatorColor)).frame(height: 1)
+            }
+        } else {
+            VStack(spacing: 10) {
+                words.multilineTextAlignment(.center)
+                button
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var words: some View {
+        Text(verbatim: text)
+            .font(.system(size: isStrip ? 11.5 : 13))
+            .foregroundStyle(isStrip ? AnyShapeStyle(Color(nsColor: ControlRoomPickerMetrics.title)) : AnyShapeStyle(.secondary))
+    }
+
+    @ViewBuilder
+    private var button: some View {
+        if let onTryNow {
+            Button(ControlRoomText.macTryNow, action: onTryNow)
+                .controlSize(isStrip ? .small : .regular)
+                .fixedSize()
+        }
     }
 }
 
@@ -443,6 +537,7 @@ struct ControlRoomPaneHeader: View {
     let onTogglePin: () -> Void
     /// Ends the pane's chat (pane close spec); `nil` draws no ×.
     var onClose: (() -> Void)?
+    var closeHelp = ControlRoomText.paneCloseHelp
     var limit: ControlRoomLimitMark?
 
     static let horizontalPadding: CGFloat = 9
@@ -525,7 +620,7 @@ struct ControlRoomPaneHeader: View {
             if let onClose {
                 // After ⤢, at its size and color; ending a chat asks first unless it is idle with an empty box.
                 Button(action: onClose) {
-                    Label(ControlRoomText.paneCloseHelp, systemImage: "xmark")
+                    Label(closeHelp, systemImage: "xmark")
                         .labelStyle(.iconOnly)
                         .font(.system(size: 10.5, weight: .medium))
                         .frame(width: Self.closeWidth)
@@ -535,8 +630,8 @@ struct ControlRoomPaneHeader: View {
                 // it back to the pane that had it.
                 .buttonStyle(ControlRoomHeaderButtonStyle(isDestructive: true))
                 .focusable(false)
-                .help(ControlRoomText.paneCloseHelp)
-                .accessibilityLabel(ControlRoomText.paneCloseHelp)
+                .help(closeHelp)
+                .accessibilityLabel(closeHelp)
                 .layoutValue(key: ControlRoomHeaderPartKey.self, value: .trailing)
             }
             if !look.project.isEmpty {

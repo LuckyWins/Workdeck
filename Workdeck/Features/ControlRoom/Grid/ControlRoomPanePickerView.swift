@@ -183,7 +183,8 @@ struct ControlRoomPanePickerView: View {
         grid: ControlRoomGridController, controlRoom: ControlRoomController, slot: Int, query: String, now: Date
     ) -> [(ControlRoomPickerSection, [ControlRoomPickerRow])] {
         let all = ControlRoomPicker.sections(
-            chats: controlRoom.tmuxChats, grid: grid.grid, query: query, call: { controlRoom.waitingCall(for: $0) }, now: now
+            chats: controlRoom.tmuxChats, grid: grid.grid, query: query, call: { controlRoom.waitingCall(for: $0) },
+            macName: grid.macName(of:), now: now
         )
         return all.compactMap { section, rows -> (ControlRoomPickerSection, [ControlRoomPickerRow])? in
             let kept = rows.filter { $0.slot != slot }
@@ -434,7 +435,8 @@ struct ControlRoomPickerRowView: View {
 
     var body: some View {
         ControlRoomPickerLine(
-            project: row.project, title: row.title, note: row.state.text(now: now), isOrange: row.state.isOrange,
+            project: row.project, title: row.title,
+            note: [row.mac, row.state.text(now: now)].compactMap { $0 }.joined(separator: " · "), isOrange: row.state.isOrange,
             slot: row.slot, isSelected: isSelected, onPick: onPick
         )
     }

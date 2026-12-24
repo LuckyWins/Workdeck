@@ -53,6 +53,19 @@ struct ControlRoomPickerTests {
         #expect(sections([]).isEmpty)
     }
 
+    /// A row says which other Mac its chat is on, and a search for that Mac finds it.
+    @Test func thePickerNamesItsMac() throws {
+        let there = try #require(MacChatID.make(.mini, "there"))
+        func rows(_ query: String) -> [ControlRoomPickerRow] {
+            ControlRoomPicker.sections(
+                chats: ["here": chat("here"), there: chat(there)], grid: ControlRoomGrid(), query: query, call: { _ in nil },
+                macName: { $0 == there ? "Mac mini" : nil }, now: now
+            ).flatMap(\.1)
+        }
+        #expect(Dictionary(uniqueKeysWithValues: rows("").map { ($0.id, $0.mac) }) == ["here": nil, there: "Mac mini"])
+        #expect(rows("mini").map(\.id) == [there])
+    }
+
     private func pastRow(_ id: String) -> PastChatRow {
         PastChatRow(id: id, sessionID: id, project: "website", title: "A title", account: "main", isAtLimit: false, lastChange: now)
     }

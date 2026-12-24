@@ -35,8 +35,15 @@ final class ControlRoomController {
     @ObservationIgnored var onTmuxRead: (() -> Void)?
     /// Called each time `tmuxChats` changes: a chat came or went, or one changed its state or title.
     @ObservationIgnored var onTmuxChatsChange: (() -> Void)?
+    /// Called after `otherMacChanged`, once `tmuxChats` has that Mac's chats as they are now.
+    @ObservationIgnored var onOtherMacChange: ((MacID) -> Void)?
 
+    /// This Mac's: the feed, the field and all that acts on a chat know no other (other Macs spec §6).
     private(set) var live: [ControlRoomChat] = []
+    /// The live chats of connected other Macs, blank ones left out, by their `MacChatID`s. For the list only.
+    private(set) var otherLive: [ControlRoomChat] = []
+    /// The list's rows: every Mac's live chats, in their repositories.
+    var listedLive: [ControlRoomChat] { otherLive.isEmpty ? live : ControlRoomChat.grouped(live + otherLive) }
     private(set) var ended: [ControlRoomChat] = []
     var filter = FeedFilter(chat: nil, needsYouOnly: false) {
         didSet {
@@ -53,7 +60,8 @@ final class ControlRoomController {
     /// Each waiting live chat's newest "needs you" that nothing answered yet, whatever the feed shows: what its row says
     /// it asks (spec §12.7).
     private(set) var waitingRequests: [String: ControlRoomWaitingRequest] = [:]
-    /// The chat that runs in each of Workdeck's tmux sessions now, by session name; blank chats included.
+    /// The chat that runs in each of Workdeck's tmux sessions now, by session name; blank chats included. Another Mac's are
+    /// under their pane names (`MacChatID`), which no session here can have.
     private(set) var tmuxChats: [String: ControlRoomTmuxChat] = [:]
     /// A tmux refresh has listed the sessions (or found no server) since the window opened; stays `false` without tmux
     /// and while listings fail.
@@ -81,6 +89,8 @@ final class ControlRoomController {
     /// An account's usage as last read, by its instance's name (`nil`: the main one).
     @ObservationIgnored private let usage: (String?) -> UsageSnapshot?
     @ObservationIgnored private let limitPause: @Sendable () async -> Void
+    /// The added Macs' chats; `nil` in tests that need none.
+    @ObservationIgnored let otherMacs: OtherMacs?
 
     // Kept while closed, as they are in no file: limit alerts, the interrupts the store adds, and each account's full
     // windows by its instance's name, since working on past one counts until its reset.
@@ -142,6 +152,7 @@ final class ControlRoomController {
         liveness: any ProcessLiveness = SystemProcessLiveness(),
         usage: @escaping (String?) -> UsageSnapshot? = { _ in nil },
         limitPause: @escaping @Sendable () async -> Void = { try? await Task.sleep(for: limitCheckInterval) },
+        otherMacs: OtherMacs? = nil,
         dayChanges: (@escaping @MainActor @Sendable () -> Void) -> Void = { ControlRoomController.observeDayChanges($0) }
     ) {
         self.claudeSessions = claudeSessions
@@ -158,6 +169,7 @@ final class ControlRoomController {
         self.liveness = liveness
         self.usage = usage
         self.limitPause = limitPause
+        self.otherMacs = otherMacs
         today = calendar.startOfDay(for: clock())
         reader.onRead = { [weak self] in self?.rebuildRows() }
         reader.heldEvents = { [weak self] in self?.held.events[$0] ?? [] }
@@ -258,6 +270,7 @@ final class ControlRoomController {
     /// runs several), so an older one there is not. The other chats' processes come with it, for the writer to refuse a
     /// pane another chat runs in too (a nested `claude -p` or `codex exec`).
     func writableChat(_ sessionID: String) -> WritableChat? {
+        guard Self.isHere(sessionID) else { return nil }
         let sessions = claudeSessions() + codexSessions()
         guard let session = sessions.first(where: { $0.id == sessionID }) else { return nil }
         if session.pid != nil, ownProcess(of: session) == nil { return nil }
@@ -284,7 +297,8 @@ final class ControlRoomController {
 
     /// The project folder of a live chat, a worktree's repository.
     func projectFolder(ofChat sessionID: String) -> String? {
-        newestSessions.first { $0.id == sessionID }?.cwd.map(ProjectFolder.repositoryPath(of:))
+        guard Self.isHere(sessionID) else { return nil }
+        return newestSessions.first { $0.id == sessionID }?.cwd.map(ProjectFolder.repositoryPath(of:))
     }
 
     /// The folder of a project of the list, whose header knows only its name: its newest live chat's.
@@ -299,6 +313,7 @@ final class ControlRoomController {
 
     /// Brings the chat's terminal forward as a click on it in the notch does.
     func open(_ sessionID: String) {
+        guard Self.isHere(sessionID) else { return }
         if claudeSessions().contains(where: { $0.id == sessionID }) {
             activateClaude(sessionID)
         } else if codexSessions().contains(where: { $0.id == sessionID }) {
@@ -849,6 +864,39 @@ final class ControlRoomController {
         }
     }
 
+    // MARK: Other Macs (other Macs spec §6)
+
+    /// Whether a chat or a tmux session is this Mac's, by its ID or name: with another's nothing here is looked up, and nothing
+    /// here is done.
+    private static func isHere(_ id: String) -> Bool { MacChatID.split(id) == nil }
+
+    /// Something of an added Mac changed, or it is gone.
+    func otherMacChanged(_ mac: MacID) {
+        guard isOpen else { return }
+        rebuildOtherMacs()
+        onOtherMacChange?(mac)
+    }
+
+    private func rebuildOtherMacs() {
+        let rows = otherMacs.map { others in
+            ControlRoomChat.live(others.sessions.filter { !$0.isBlank }, chats: [:], titles: others.titles, previews: [:]) { others.paneNames[$0.id] }
+        } ?? []
+        if rows != otherLive { otherLive = rows }
+        show(tmuxRows: tmuxChats.filter { Self.isHere($0.key) })
+    }
+
+    /// Takes this Mac's rows, with the other Macs' beside them.
+    private func show(tmuxRows: [String: ControlRoomTmuxChat]) {
+        var rows = tmuxRows
+        if let otherMacs, !otherMacs.paneNames.isEmpty {
+            let others = ControlRoomTmuxChat.bySession(otherMacs.sessions, titles: otherMacs.titles) { otherMacs.paneNames[$0.id] }
+            rows.merge(others) { here, _ in here }
+        }
+        guard rows != tmuxChats else { return }
+        tmuxChats = rows
+        onTmuxChatsChange?()
+    }
+
     // MARK: Inputs
 
     /// A store's tap: the raw events it read, in file order.
@@ -919,6 +967,7 @@ final class ControlRoomController {
         tmuxIsRequested = true
         refreshTmux()
         startLimitChecks()
+        if otherMacs != nil { rebuildOtherMacs() }
         let directories = historyDirectories
         let since = clock().addingTimeInterval(-FeedBuilder.history)
         historyLoad = track { [weak self] in
@@ -967,6 +1016,7 @@ final class ControlRoomController {
         isObservingSessions = false
         items = []
         live = []
+        otherLive = []
         ended = []
         waitingRequests = [:]
         tmuxChats = [:]
@@ -1203,7 +1253,7 @@ final class ControlRoomController {
     /// as a refresh does, so `tmuxChats` no longer holds the session once this returns and the fill never puts it back.
     func endTmuxSession(_ name: String) async -> Bool {
         let showing = showing
-        guard await tmux.endSession(name: name) else { return false }
+        guard Self.isHere(name), await tmux.endSession(name: name) else { return false }
         movedChats = movedChats.filter { $0.value != name }
         guard isOpen, self.showing == showing else { return true }
         let tookList = await readTmux(showing: showing)
@@ -1219,6 +1269,7 @@ final class ControlRoomController {
     /// agent, Codex's app-server running several). `nil` when the listing has no pane in it, so it cannot tell. The
     /// listing is the last one taken: `readTmuxNow` first for one made now.
     func tmuxSessionIsShared(_ name: String) -> Bool? {
+        guard Self.isHere(name) else { return nil }
         let chats = (claudeSessions() + codexSessions()).count { tmux.sessionName(for: $0) == name }
         if chats > 1 { return true }
         switch tmux.paneCount(inSession: name) {
@@ -1232,20 +1283,21 @@ final class ControlRoomController {
     /// either agent is known to run: the chat may, with no hooks or before it reports. After `/clear` such a session runs
     /// another chat, which is known.
     func unknownTmuxSession(ofChat sessionID: String) -> String? {
+        guard Self.isHere(sessionID) else { return nil }
         let known = Set((claudeSessions() + codexSessions()).compactMap(tmux.sessionName(for:)))
         return tmux.panes.first { WorkdeckTmux.isSessionName($0.name, forChat: sessionID) && !known.contains($0.name) }?.name
     }
 
     /// Whether tmux's last listing has the session `name`, whatever runs in it.
     func tmuxLists(_ name: String) -> Bool {
-        tmux.isListed(name)
+        Self.isHere(name) && tmux.isListed(name)
     }
 
     /// After tmux refused to end the session `name`: reads tmux again, and `true` only when that listing succeeded
     /// and no longer has the session, which is then gone already (pane close spec). A listing that failed, one that
     /// still has it, or a window that closed meanwhile says nothing is gone.
     func tmuxSessionIsGone(_ name: String) async -> Bool {
-        guard isOpen else { return false }
+        guard isOpen, Self.isHere(name) else { return false }
         guard await readTmux(showing: showing) else { return false }
         return !tmux.isListed(name)
     }
@@ -1256,7 +1308,8 @@ final class ControlRoomController {
     /// at each call, whether the window is open or not; `nil` when it runs elsewhere, and when its process is not known, is
     /// gone or was another's.
     func process(ofChat sessionID: String, inTmuxSession name: String) -> ChatProcess? {
-        guard let session = claudeSessions().first(where: { $0.id == sessionID }), tmux.sessionName(for: session) == name else { return nil }
+        guard Self.isHere(sessionID), Self.isHere(name), let session = claudeSessions().first(where: { $0.id == sessionID }),
+              tmux.sessionName(for: session) == name else { return nil }
         return ownProcess(of: session)
     }
 
@@ -1268,7 +1321,8 @@ final class ControlRoomController {
     /// The process that sent the last of a chat's events, while it runs; also of a chat that ended, which the store has let
     /// go of. `nil` when no event is held, as with the window closed.
     func lastProcess(ofChat sessionID: String) -> ChatProcess? {
-        guard let last = held.events[sessionID]?.filter({ $0.pid != nil }).max(by: { $0.time < $1.time }), let pid = last.pid,
+        guard Self.isHere(sessionID),
+              let last = held.events[sessionID]?.filter({ $0.pid != nil }).max(by: { $0.time < $1.time }), let pid = last.pid,
               let started = liveness.startTime(of: pid), ClaudeSessionStore.isOwnProcess(startedAt: started, reportedAt: last.time)
         else { return nil }
         return ChatProcess(pid: pid, startedAt: started)
@@ -1300,7 +1354,7 @@ final class ControlRoomController {
 
     /// Whether any process runs the chat, as far as the store knows; one it knows no process of counts as running.
     func isRunning(chat sessionID: String) -> Bool {
-        guard let session = claudeSessions().first(where: { $0.id == sessionID }) else { return false }
+        guard Self.isHere(sessionID), let session = claudeSessions().first(where: { $0.id == sessionID }) else { return false }
         return session.pid == nil || ownProcess(of: session) != nil
     }
 
@@ -1318,6 +1372,7 @@ final class ControlRoomController {
     /// The chat goes on in `tmuxSession`, moved to another account or continued after it ended: it is listed there under
     /// its title, though it has not said anything yet.
     func chatMoved(_ sessionID: String, to tmuxSession: String) async {
+        guard Self.isHere(sessionID) else { return }
         movedChats[sessionID] = tmuxSession
         _ = await readTmuxNow()
     }
@@ -1405,10 +1460,7 @@ final class ControlRoomController {
         }
         rebuildChatLimits(in: tmuxRows)
         let (markedTmuxRows, markedLiveRows) = (marked(tmuxRows), marked(liveRows))
-        if markedTmuxRows != tmuxChats {
-            tmuxChats = markedTmuxRows
-            onTmuxChatsChange?()
-        }
+        show(tmuxRows: markedTmuxRows)
         let endedRows = ControlRoomChat.ended(
             held.summaries,
             live: liveIDs,

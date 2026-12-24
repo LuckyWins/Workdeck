@@ -95,6 +95,8 @@ nonisolated enum ControlRoomText {
     /// The × in a pane's header and the card it may raise (pane close spec, close dialog spec): the reason, then what
     /// ending does, then the footnote.
     static let paneCloseHelp = "End this chat"
+    /// × on a pane of another Mac's chat.
+    static func paneCloseHelp(on mac: String) -> String { "Close here. The chat goes on on \(mac)." }
     static let paneCloseTitle = "End this chat?"
     static let paneCloseConfirm = "End Chat"
     static let paneCloseCancel = "Cancel"
@@ -571,6 +573,16 @@ nonisolated enum ControlRoomText {
     /// In a pane's header, where its chat's state was, once its session ended.
     static let paneEnded = "ended"
     static let paneDetached = "Detached — click to attach again"
+    /// The same place while its Mac cannot be reached.
+    static let paneOffline = "offline"
+    static func paneConnecting(to mac: String) -> String { "Connecting to \(mac)…" }
+    /// `since`: that Mac's last sign of life, when the pane shows a screen from then.
+    static func paneOffline(_ mac: String, screenOf since: Date?, now: Date, calendar: Calendar = .current) -> String {
+        guard let since else { return "\(mac) is offline." }
+        let time = calendar.isDate(since, inSameDayAs: now) ? "at " + LimitsText.formatted(since, "HH:mm", calendar: calendar)
+            : "from " + LimitsText.formatted(since, "MMM d", calendar: calendar)
+        return "\(mac) is offline. This is its screen \(time)."
+    }
     /// An empty pane's text while no chat runs in Workdeck's tmux.
     static let startInTmux = "Start chats in Workdeck's tmux: Settings → Run Terminal chats in tmux"
     static let zoom = "Zoom"

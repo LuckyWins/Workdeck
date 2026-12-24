@@ -254,7 +254,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             activateCodex: { [unowned self] in codex.sessions.activateSession(id: $0) },
             // Workdeck's tmux, found at each write; without tmux nothing is written.
             terminal: { WorkdeckTmuxController.installedTmux().map { TmuxChatTerminal(tmux: $0) } },
-            usage: { limits.account(named: $0)?.store.snapshot }
+            usage: { limits.account(named: $0)?.store.snapshot },
+            // The added Macs come from the support folder, which no test reads.
+            otherMacs: ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil ? macs.others : nil
         )
     }()
 
@@ -475,13 +477,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func openAddMac() { controlRoomGrid.openAddMac() }
     func openRemoveMac(_ id: MacID) { controlRoomGrid.openRemoveMac(id) }
 
-    /// A chat of another Mac, by its `MacChatID`: nothing on this Mac is looked up with it. No pane takes one yet, so Control
-    /// Room opens as it is.
-    private func openOtherMacsChat(_ id: String) {
-        WindowOpener.shared.open(ControlRoomWindow.id)
-        NSApp.activate()
-    }
-
     /// Settings, scrolled to its Macs.
     private func openMacsSettings() {
         visitors.asksForSettings = true
@@ -619,8 +614,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notch.onOpenMacsSettings = { [unowned self] in openMacsSettings() }
         updates.start()
         notch.otherMacs = { [unowned self] in macs.others.notchPart }
-        notch.onOpenOtherMacsChat = { [unowned self] in openOtherMacsChat($0) }
-        macs.others.onChange = { [unowned self] in otherMacsAlerts.changed($0) }
+        notch.onOpenOtherMacsChat = { controlRoomGrid.showOtherMacsChat($0) }
+        macs.others.onChange = { [unowned self] in
+            otherMacsAlerts.changed($0)
+            controlRoom.otherMacChanged($0)
+        }
         MacAdder.removeLeftBehind()
         macs.start()
         // Only the kind is logged; the manual pass reads it after a real login.

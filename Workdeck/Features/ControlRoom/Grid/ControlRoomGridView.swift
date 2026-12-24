@@ -122,7 +122,7 @@ struct ControlRoomGridView: View {
         if let session = item.session {
             ControlRoomSessionPane(
                 slot: item.slot, session: session, grid: grid, controlRoom: controlRoom, tmux: binary,
-                socketName: paneTmux.socketName
+                socketName: paneTmux.socketName, remoteClient: paneTmux.remote
             )
         } else {
             ControlRoomEmptyPane(

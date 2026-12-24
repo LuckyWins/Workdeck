@@ -64,6 +64,9 @@ final class MacsController {
         return { ProcessInfo.processInfo.endActivity(activity) }
     }
 
+    /// What `ssh` reads of a Mac's connection, for the terminals that share it.
+    func configURL(of id: MacID) -> URL { folder.configURL(id) }
+
     func start() {
         removeLeftBehind()
         store.macs.forEach(connect)

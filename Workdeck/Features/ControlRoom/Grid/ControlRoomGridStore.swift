@@ -1,8 +1,9 @@
 import Foundation
 
-/// Keeps the grid in `UserDefaults`: the layout and six tmux session names (a session name, never a chat's text), the
-/// pinned slots, and among them the ones the user left empty; each layout's sizes and the user's own grids, in numbers;
-/// the chat panel's state and width; and whether first run's card has been seen.
+/// Keeps the grid in `UserDefaults`: the layout and six tmux session names (a session name, never a chat's text; another
+/// Mac's with that Mac's ID, never its name), the pinned slots, and among them the ones the user left empty; each
+/// layout's sizes and the user's own grids, in numbers; the chat panel's state and width; and whether first run's card
+/// has been seen.
 @MainActor final class ControlRoomGridStore {
     private enum Keys {
         static let layout = "controlRoom.grid.layout"

@@ -2801,7 +2801,7 @@ final class ControlRoomFixture {
     /// is what the writer types into (none by default), `liveness` tells it the chats' processes are theirs.
     func makeController(
         activate: @escaping (String) -> Void = { _ in }, tmux: (any WorkdeckTmuxing)? = nil, terminal: (any ChatTerminal)? = nil,
-        liveness: any ProcessLiveness = SystemProcessLiveness()
+        liveness: any ProcessLiveness = SystemProcessLiveness(), otherMacs: OtherMacs? = nil
     ) -> ControlRoomController {
         let lists = lists
         let usage = usage
@@ -2823,6 +2823,7 @@ final class ControlRoomFixture {
             liveness: liveness,
             usage: { usage.snapshot(of: $0 ?? "main", now: self.now) },
             limitPause: { await endlessPause() },
+            otherMacs: otherMacs,
             dayChanges: { _ in }
         )
     }

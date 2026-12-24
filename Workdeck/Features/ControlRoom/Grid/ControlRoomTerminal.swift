@@ -2,25 +2,6 @@ import AppKit
 import SwiftTerm
 import SwiftUI
 
-/// The tmux client a pane runs (control room terminals spec §10): `workdeck attach`'s, on Workdeck's server, never
-/// starting one (`-N`). Its arguments carry the session's name and nothing else of the chat (spec §9).
-nonisolated enum ControlRoomPaneClient {
-    /// `/usr/bin/env` and its arguments: `WorkdeckTmux.clientArguments(tmux, WorkdeckTmux.attach(name: session), socketName:)`.
-    static func command(tmux: URL, session: String,
-                        socketName: String = WorkdeckTmux.socketName) -> (executable: String, arguments: [String]) {
-        let line = WorkdeckTmux.clientArguments(tmux, WorkdeckTmux.attach(name: session), socketName: socketName)
-        return (line[0], Array(line.dropFirst()))
-    }
-
-    /// `KEY=VALUE` lines: `base` without `TMUX` and `TMUX_TMPDIR`, with `TERM=xterm-256color` and `COLORTERM=truecolor`.
-    static func environment(_ base: [String: String]) -> [String] {
-        var values = WorkdeckTmux.environment(base)
-        values["TERM"] = "xterm-256color"
-        values["COLORTERM"] = "truecolor"
-        return values.map { $0.key + "=" + $0.value }.sorted()
-    }
-}
-
 /// A client's output up to its ending (control room terminals spec §5). A tmux client that ends (detached, its session
 /// ended, the server gone) clears the screen (`ESC [ H ESC [ 2 J`), resets what it set (modes `ESC [ ? … l`, the cursor
 /// shape `ESC [ 2 SP q`, with extended keys `ESC [ > 4 m`), leaves the alternate screen (`ESC [ ? 1049 l`) and prints
@@ -175,6 +156,18 @@ final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
     var onProcessEnd: (() -> Void)?
     /// Shows the context menu; `NSMenu.popUpContextMenu` returns once the menu closes. Tests replace it.
     var presentMenu: (NSMenu, NSEvent, NSView) -> Void = { NSMenu.popUpContextMenu($0, with: $1, for: $2) }
+    /// What it shows comes from another Mac, a stranger's words: it gets the pasteboard only as the user's own copy
+    /// (`takesCopy`), and none of its links but the web's opens.
+    var showsAnotherMac = false
+    /// How long after the user's mouse or key in the pane a copy still counts as theirs, and the most one may hold.
+    static let copyWindow: TimeInterval = 2
+    static let copyLimit = 1 << 20
+    /// When the user last used the mouse or a key in the pane, by the time since the Mac started.
+    private var lastUsed: TimeInterval?
+    // Tests give their own.
+    var pasteboard = NSPasteboard.general
+    var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    var currentEvent: () -> NSEvent? = { NSApp.currentEvent }
 
     /// The pane's client. Its delivery is the main queue, so every callback of `ClientEvents` runs there.
     let process: LocalProcess
@@ -338,6 +331,7 @@ final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
     // takes only clicks, a plain left click goes on to tmux once it is over (`clickThrough`).
 
     override func mouseDown(with event: NSEvent) {
+        lastUsed = uptime()
         leftPress = nil
         chatGesture = chatTakes(event)
         if chatGesture {
@@ -363,6 +357,7 @@ final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
     }
 
     override func mouseUp(with event: NSEvent) {
+        lastUsed = uptime()
         if chatGesture {
             chatGesture = false
             // No modifier either: ⌘ would open a link in place of the release.
@@ -489,6 +484,11 @@ final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
     /// tmux asks the terminal for its size on each resize (`CSI 18 t`). SwiftTerm answers with the pane's, which may still
     /// wait to go out; the client gets the one it was sent, or it would keep the other when the pane goes back.
     func send(source: TerminalView, data: ArraySlice<UInt8>) {
+        // SwiftTerm lets no one see its keys go down. Its own answers to the client come here too: by then the key is as old as
+        // it is.
+        if showsAnotherMac, let event = currentEvent(), event.type == .keyDown, event.window === window, window?.firstResponder === self {
+            lastUsed = max(lastUsed ?? 0, event.timestamp)
+        }
         if let clientSize, data.starts(with: Array("\u{1B}[8;".utf8)), data.last == UInt8(ascii: "t") {
             process.send(data: Array("\u{1B}[8;\(clientSize.rows);\(clientSize.cols)t".utf8)[...])
         } else {
@@ -499,9 +499,30 @@ final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
     /// A copy made in the client (OSC 52, tmux's copy mode) reaches the pasteboard, as in Terminal. The client never
     /// reads the pasteboard (`clipboardRead` stays SwiftTerm's `nil`).
     func clipboardCopy(source: TerminalView, content: Data) {
-        guard let text = String(data: content, encoding: .utf8) else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        guard takesCopy(of: content.count), let text = String(data: content, encoding: .utf8) else { return }
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+    }
+
+    /// Another Mac may send one at any moment, also for a copy made there: only one that comes right after the user's own mouse
+    /// or key here is theirs.
+    private func takesCopy(of bytes: Int) -> Bool {
+        guard showsAnotherMac else { return true }
+        guard bytes <= Self.copyLimit, let lastUsed else { return false }
+        return uptime() - lastUsed <= Self.copyWindow
+    }
+
+    /// Of another Mac only a web page: its files and folders are not this Mac's.
+    func opens(_ link: String) -> Bool {
+        !showsAnotherMac || ["http", "https"].contains(URL(string: link)?.scheme?.lowercased())
+    }
+
+    func requestOpenLink(source: TerminalView, request: TerminalLinkRequest) {
+        if opens(request.link) { request.openDefault() }
+    }
+
+    override func pointerShowsHand(overLink link: String, isExplicit: Bool) -> Bool {
+        opens(link) && super.pointerShowsHand(overLink: link, isExplicit: isExplicit)
     }
 
     func setTerminalTitle(source: TerminalView, title: String) {}
@@ -656,6 +677,8 @@ struct ControlRoomTerminalView: NSViewRepresentable {
     let session: String
     let tmux: URL
     var socketName = WorkdeckTmux.socketName
+    /// The client of another Mac's chat, in place of tmux's.
+    var remote: (executable: String, arguments: [String])?
     /// Makes it the first responder once each time it turns on.
     let focusRequested: Bool
     /// The zoom hides the pane: typing never goes there (R20), so the terminal lets go of the keyboard.
@@ -675,8 +698,13 @@ struct ControlRoomTerminalView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> ControlRoomTerminal {
         let terminal = ControlRoomTerminal()
-        terminal.attach(ControlRoomPaneClient.command(tmux: tmux, session: session, socketName: socketName),
-                        environment: ControlRoomPaneClient.environment(ProcessInfo.processInfo.environment))
+        if let remote {
+            terminal.showsAnotherMac = true
+            terminal.attach(remote, environment: ControlRoomPaneClient.environment(SSHEnvironment.variables(usersConfiguration: false)))
+        } else {
+            terminal.attach(ControlRoomPaneClient.command(tmux: tmux, session: session, socketName: socketName),
+                            environment: ControlRoomPaneClient.environment(ProcessInfo.processInfo.environment))
+        }
         return terminal
     }
 

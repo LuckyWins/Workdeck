@@ -63,6 +63,8 @@ nonisolated struct ControlRoomPickerRow: Identifiable, Equatable, Sendable, Cust
     let state: ControlRoomPickerState
     /// The pane it is in, when on screen.
     let slot: Int?
+    /// The name of the other Mac it is on.
+    var mac: String?
 
     var description: String { "ControlRoomPickerRow(\(id))" }
 
@@ -73,12 +75,13 @@ nonisolated struct ControlRoomPickerRow: Identifiable, Equatable, Sendable, Cust
 
 nonisolated enum ControlRoomPicker {
     /// The chats in Workdeck's tmux in the picker's sections, empty ones left out, each by last activity, newest first.
-    /// `call` gives the call a chat's session ID waits on.
+    /// `call` gives the call a chat's session ID waits on, `macName` the name of the other Mac a tmux session is on.
     static func sections(
         chats: [String: ControlRoomTmuxChat],
         grid: ControlRoomGrid,
         query: String,
         call: (String) -> PendingCall?,
+        macName: (String) -> String? = { _ in nil },
         now: Date
     ) -> [(ControlRoomPickerSection, [ControlRoomPickerRow])] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -89,11 +92,13 @@ nonisolated enum ControlRoomPicker {
                 project: chat.chat.project,
                 title: chat.isBlank ? ControlRoomText.pickerNewChat : (chat.title ?? ControlRoomText.pickerNewChat),
                 state: state(of: chat, call: call, now: now),
-                slot: grid.slot(of: name)
+                slot: grid.slot(of: name),
+                mac: macName(name)
             )
             if !needle.isEmpty,
                !row.project.localizedCaseInsensitiveContains(needle),
-               !row.title.localizedCaseInsensitiveContains(needle) { continue }
+               !row.title.localizedCaseInsensitiveContains(needle),
+               !(row.mac?.localizedCaseInsensitiveContains(needle) ?? false) { continue }
             let section: ControlRoomPickerSection = row.slot != nil ? .onScreen
                 : chat.status == .waiting ? .waitingOffScreen : .offScreen
             grouped[section, default: []].append((chat.lastActivity, name, row))
