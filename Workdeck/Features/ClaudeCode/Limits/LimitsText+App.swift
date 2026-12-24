@@ -33,16 +33,24 @@ nonisolated extension LimitsText {
             // "5-hour limit reset", "5-hour and weekly limits reset".
             let names = kinds.enumerated().map { $0.offset == 0 ? $0.element.title : $0.element.title.lowercased() }
             return names.joined(separator: " and ") + (kinds.count > 1 ? " limits reset" : " limit reset") + suffix
-        case let .sessionFinished(project, _, _, _, _, _):
-            return "\(project) finished"
-        case let .sessionNeedsYou(project, _, _, _, _, _):
-            return "\(project) needs you"
+        case .sessionFinished, .sessionNeedsYou:
+            return alertHeadline(alert).map { "\($0.project) \($0.event)" } ?? ""
         case let .updateAvailable(version):
             return "Workdeck \(version) available"
         case let .macConnected(name):
             return "\(name) connected"
         case let .macIsBack(_, waiting, _):
             return "\(waiting) chats need you"
+        }
+    }
+
+    /// A session alert's title in its two parts: another Mac's is drawn with the project cut and what happened whole. `nil` for
+    /// other alerts.
+    static func alertHeadline(_ alert: LimitsAlert) -> (project: String, event: String)? {
+        switch alert {
+        case let .sessionFinished(project, _, _, _, _, _): (project, "finished")
+        case let .sessionNeedsYou(project, _, _, _, _, _): (project, "needs you")
+        case .threshold, .reset, .updateAvailable, .macConnected, .macIsBack: nil
         }
     }
 
@@ -109,13 +117,19 @@ nonisolated extension LimitsText {
 
     /// One alert as a line under a batch header; one of another Mac comes after its badge.
     static func batchLine(_ alert: LimitsAlert, now: Date, showsAccount: Bool = false) -> String {
+        batchParts(alert, now: now).map { "\($0.project)  \($0.title ?? $0.event)" } ?? alertTitle(alert, showsAccount: showsAccount)
+    }
+
+    /// A session alert's line in its parts: the project, then the chat's title or, without one, what happened. `nil` for other
+    /// alerts.
+    static func batchParts(_ alert: LimitsAlert, now: Date) -> (project: String, title: String?, event: String)? {
         switch alert {
         case let .sessionFinished(project, worked, _, _, title, _):
-            "\(project)  \(title ?? "worked \(SessionsText.duration(from: now.addingTimeInterval(-worked), to: now))")"
+            (project, title, "worked \(SessionsText.duration(from: now.addingTimeInterval(-worked), to: now))")
         case let .sessionNeedsYou(project, _, _, title, _, _):
-            "\(project)  \(title ?? "needs you")"
+            (project, title, "needs you")
         case .threshold, .reset, .updateAvailable, .macConnected, .macIsBack:
-            alertTitle(alert, showsAccount: showsAccount)
+            nil
         }
     }
 
