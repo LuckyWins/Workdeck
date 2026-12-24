@@ -10,6 +10,8 @@ nonisolated enum ControlRoomText {
     static let pickerPast = "PAST CHATS · CONTINUE HERE"
     static let pickerOnScreen = "ON SCREEN · SWAPS PLACES"
     static let pickerNewChat = "new chat"
+    /// Under it in the list, and in its feed.
+    static let noMessageYet = "No message yet"
     /// The pane picker's search field (0G); it matches the repository and the title.
     static let pickerFind = "Find a chat"
     static let pickerNoMatch = "No chat matches"
@@ -764,6 +766,7 @@ nonisolated enum ControlRoomText {
         if let title = chat.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
             return title
         }
+        if chat.isBlank { return pickerNewChat }
         return chat.status == nil ? pastChatUntitled : chat.chat.project
     }
 
@@ -951,7 +954,7 @@ nonisolated enum ControlRoomText {
 /// preview in gray (what it is doing when none was read); under an ended chat's, its project (0M), as Ended has no
 /// repositories; and its help tag, the title with the agent and the account, which the row leaves out. A chat of another Mac
 /// has no words here: the line says what it does (other Macs spec §6), and the help tag which Mac it is on or why it cannot be
-/// opened. Display-only: the description and the mirror leave the text out.
+/// opened. One without a message yet, wherever it runs, is a gray "new chat" and says so. Display-only: the description and the mirror leave the text out.
 nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     let title: String
     let line: String
@@ -973,6 +976,7 @@ nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConverti
     /// `waitingLine`: what the chat asks (`ControlRoomController.waitingLine`); `limitLine`: the limit it is at
     /// (`ControlRoomText.limitLine`); `preview`: its last words on one line; `hasTmux`: this Mac has tmux.
     init(_ chat: ControlRoomChat, waitingLine: String?, limitLine: String? = nil, preview: String?, hasTmux: Bool = true) {
+        let limitLine = chat.isBlank ? nil : limitLine
         title = ControlRoomText.rowTitle(chat)
         isWaiting = chat.status == .waiting
         isQuiet = chat.status == .idle
@@ -982,6 +986,8 @@ nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConverti
         macFullName = chat.macFullName ?? chat.macName
         if chat.status == nil {
             line = chat.chat.project
+        } else if chat.isBlank {
+            line = ControlRoomText.noMessageYet
         } else if chat.macName != nil {
             line = isWaiting ? ControlRoomTag.needsYou.text : chat.status == .working ? chat.step ?? chat.state.word : chat.state.word
         } else if isWaiting {
@@ -1136,6 +1142,23 @@ nonisolated extension ControlRoomText {
     static let macSettings = "Settings…"
     static let macRename = "Rename…"
     static let macRemove = "Remove…"
+
+    /// Under a Mac's heading (other Macs clarity spec §3), and what How to… says to do on that Mac.
+    static let macHooksOff = "Session hooks are off there, so its chats do not show."
+    static let macNoTmux = "No tmux there: its terminals do not open here."
+    static let macHowTo = "How to…"
+    static let macHelpDone = "Done"
+    static func macConnectClaude(on mac: String) -> String {
+        "On \(mac): open Workdeck → Settings → Claude Code → Session hooks → Connect…"
+    }
+    static func macConnectCodex(on mac: String) -> String {
+        "On \(mac): open Workdeck → Settings → Codex → Session hooks → Connect…"
+    }
+    static func macInstallTmux(on mac: String) -> AttributedString {
+        var command = AttributedString("brew install tmux")
+        command.inlinePresentationIntent = .code
+        return AttributedString("On \(mac): open Workdeck's Set up Control Room and choose Install tmux…, or run ") + command + AttributedString(".")
+    }
 
     static let addMac = "Add a Mac"
     /// The list's last row.

@@ -1246,6 +1246,50 @@ struct ControlRoomControllerTests {
         #expect(tmux.refreshes >= 1)
     }
 
+    /// A chat without a message yet stands in the list alone, last in its repository, until its first one.
+    @Test func aBlankChatIsInTheListOnly() async throws {
+        lists.claude = [
+            session("a", last: 10), session("new", last: 40, blank: true), session("b", last: 20, status: .working),
+            session("alone", project: "Gamma", last: 5, blank: true),
+        ]
+        tmux.names = ["new": "s1"]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+
+        #expect(controller.listedLive.map(\.id) == ["b", "a", "new", "alone"])
+        #expect(controller.listedLive.map(\.isBlank) == [false, false, true, true])
+        #expect(controller.live.map(\.id) == ["b", "a"] && controller.composerChats.map(\.sessionID) == ["b", "a"])
+        #expect(controller.everyoneLine == nil && !controller.waitingRequests.keys.contains("new"))
+        let row = try #require(controller.listedLive.first { $0.id == "new" })
+        let text = ControlRoomSidebar.text(of: row, in: controller)
+        #expect((text.title, text.line, text.isQuiet, text.isOrange) == ("new chat", "No message yet", true, false))
+        #expect(ControlRoomSidebar.dragPayload(for: row) == "s1")
+        controller.open("new")
+        #expect(activated.claude == ["new"])
+
+        // Its feed.
+        controller.pick(.chat("new"))
+        #expect(controller.picked == .chat("new") && ControlRoomFeedView.placeholder(for: controller) == "No message yet")
+        #expect(controller.composerField(in: .chat("new")) == ComposerField(isEnabled: false, placeholder: "No message yet", canSend: false, help: nil))
+
+        // Its first message.
+        lists.claude[1] = session("new", last: 50, status: .working)
+        controller.receive([event(.userPromptSubmit, 50, session: "new")], from: .claudeCode)
+        await controller.settle()
+        #expect(controller.listedLive.map(\.id) == ["new", "b", "a", "alone"] && controller.live.map(\.id) == ["new", "b", "a"])
+        #expect(controller.picked == .chat("new"))
+        #expect(controller.composerField(in: .chat("new")).isEnabled)
+
+        // One that goes without a message leaves no row, and no feed to show.
+        controller.pick(.chat("alone"))
+        lists.claude.removeLast()
+        await controller.settle()
+        #expect(controller.listedLive.map(\.id) == ["new", "b", "a"] && controller.picked == .everyone)
+        controller.isOpen = false
+        #expect(controller.listedLive.isEmpty)
+    }
+
     /// A chat in a worktree under its repository's `.claude/worktrees` is the repository's: in the list, live and ended,
     /// in the feed, and in a pane's header, which all show the chat's project.
     @Test func aWorktreesChatIsUnderItsRepository() async {

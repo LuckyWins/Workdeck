@@ -38,6 +38,14 @@ struct ControlRoomListPartsTests {
         #expect(ControlRoomListPart.parts(live: live, macs: [.studio, .mini]).map(\.mac) == [nil, .studio, .mini])
     }
 
+    @Test func aBlankChatIsLastInItsRepository() {
+        var blank = chat("new", on: .mini, ago: 0)
+        blank.isBlank = true
+        let live = [blank, chat("a", on: .mini, ago: 9), chat("b", on: .mini, ago: 90), chat("l", "landing", on: .mini, ago: 1)]
+        let part = ControlRoomListPart.parts(live: live, macs: [.mini])[1]
+        #expect(part.groups.map { $0.chats.map { MacChatID.split($0.id)?.name } } == [["a", "b", "new"], ["l"]])
+    }
+
     @Test func aMacWithoutChatsKeepsItsPart() {
         let parts = ControlRoomListPart.parts(live: [chat("s", on: .studio)], macs: [.mini, .studio])
         #expect(parts.map(\.mac) == [nil, .mini, .studio] && parts.map(\.chats.count) == [0, 0, 1])

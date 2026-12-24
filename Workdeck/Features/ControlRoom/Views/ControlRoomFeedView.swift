@@ -696,7 +696,8 @@ struct ControlRoomFeedView: View {
     /// The empty feed's text; `nil` while there are messages, or while the kept days load and may hold some.
     static func placeholder(for controller: ControlRoomController) -> String? {
         guard controller.items.isEmpty, !controller.isLoading else { return nil }
-        return controller.filter.needsYouOnly ? ControlRoomText.nothingWaiting : ControlRoomText.emptyFeed
+        if controller.filter.needsYouOnly { return ControlRoomText.nothingWaiting }
+        return controller.filter.chat.map(controller.isBlank) == true ? ControlRoomText.noMessageYet : ControlRoomText.emptyFeed
     }
 
     /// More days can be shown: none of "Needs you" (it lists every waiting request) or while the history loads.
@@ -752,7 +753,7 @@ struct ControlRoomFeedHeader: View {
 
     @ViewBuilder
     private func picked(_ id: String) -> some View {
-        let row = chats[id]
+        let row = chats[id] ?? controller.blank.first { $0.id == id }
         let chat = row?.chat ?? controller.items.lazy.compactMap(\.chat).first { $0.sessionID == id }
         if let chat {
             ControlRoomTile(kind: .repository(chat.project))

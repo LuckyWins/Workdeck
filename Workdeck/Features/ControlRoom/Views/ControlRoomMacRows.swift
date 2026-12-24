@@ -126,6 +126,32 @@ struct ControlRoomMacHeading: View {
     }
 }
 
+/// A line of the list under a Mac's heading, with what to do about it at the end (other Macs clarity spec §3).
+struct ControlRoomNoteRow: View {
+    let text: String
+    /// `nil`: there is nothing to press.
+    var button: String?
+    var action: () -> Void = {}
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(verbatim: text)
+                .font(.system(size: 11.5))
+                .lineSpacing(1.5)
+                // A list's row is one line unless it says otherwise.
+                .lineLimit(nil)
+                .foregroundStyle(Color(nsColor: ControlRoomPickerMetrics.title))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let button {
+                ControlRoomCardButton(title: button, isSmall: true, action: action)
+            }
+        }
+        .padding(.vertical, 7)
+        .padding(.horizontal, 8)
+    }
+}
+
 /// Tells where its top is in the list it lies in, and how high the list's window is: SwiftUI's own scroll geometry counts the
 /// rows by a guess until they are drawn.
 struct ControlRoomListPlace: NSViewRepresentable {

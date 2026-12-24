@@ -84,7 +84,10 @@ struct ControlRoomSidebar: View {
                         .foregroundStyle(.secondary)
                 }
                 ForEach(parts) { part in
-                    if parts.count > 1 { heading(part) }
+                    if parts.count > 1 {
+                        heading(part)
+                        note(part)
+                    }
                     ForEach(part.groups) { group in
                         Section {
                             ForEach(group.chats) { chat in
@@ -156,6 +159,15 @@ struct ControlRoomSidebar: View {
                 .padding(.horizontal, -ControlRoomListMetrics.highlightReach)
         } else if let mac, !part.groups.isEmpty {
             ControlRoomRailMacName(name: mac.name, fullName: mac.fullName)
+        }
+    }
+
+    /// Why another Mac shows no chats; the rail has no room for it.
+    @ViewBuilder
+    private func note(_ part: ControlRoomListPart) -> some View {
+        if !state.isRail, let mac = part.mac, let note = ControlRoomMacNote.of(controller.otherMacs?.macs.first { $0.id == mac }?.state) {
+            ControlRoomNoteRow(text: note.text, button: ControlRoomText.macHowTo) { grid?.openMacHelp(mac, note) }
+                .padding(.horizontal, -ControlRoomListMetrics.highlightReach)
         }
     }
 

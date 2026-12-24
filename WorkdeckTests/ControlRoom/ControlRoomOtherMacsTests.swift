@@ -394,24 +394,45 @@ struct ControlRoomOtherMacsTests {
         made.room.isOpen = false
     }
 
-    /// Of a blank chat in no pane nothing shows: the fill, the picker, the list, the counts and the notch have it once it has a
+    /// Of a blank chat in no pane only the list has a row: the fill, the picker, the counts and the notch have it once it has a
     /// prompt.
-    @Test func aBlankChatInNoPaneIsSeenNowhere() async {
+    @Test func aBlankChatInNoPaneIsInTheListOnly() async throws {
         let made = await make(chats: ["a"], there: [.blank("c1", tmuxSession: "x")])
         let there = Self.name("x")
-        #expect(made.grid.grid.onScreen == ["a"] && made.grid.counts.total == 1 && made.room.listedLive.map(\.id) == ["a"])
+        #expect(made.grid.grid.onScreen == ["a"] && made.grid.counts.total == 1 && made.room.listedLive.map(\.id) == ["a", Self.name("c1")])
+        #expect(made.room.live.map(\.id) == ["a"] && made.room.composerChats.map(\.sessionID) == ["a"] && made.room.loadChats.isEmpty)
         func picker() -> [String] {
             ControlRoomPanePickerView.sections(grid: made.grid, controlRoom: made.room, slot: 1, query: "", now: fixture.now).flatMap(\.1).map(\.id)
         }
         #expect(picker() == ["a"])
-        #expect(made.room.listParts.last?.mac == .mini && made.room.listParts.last?.groups.isEmpty == true && made.others.notchPart == .none)
+        let part = try #require(made.room.listParts.last)
+        #expect(part.mac == .mini && part.chats.map(\.isBlank) == [true] && made.others.notchPart == .none)
+        let heading = ControlRoomMacHeading(part: part, mac: made.others.macs.first, macs: nil, grid: nil)
+        #expect(heading.label(now: fixture.now).note == "1 chat")
+        let blank = try #require(part.chats.first)
+        let text = ControlRoomSidebar.text(of: blank, in: made.room)
+        #expect((text.title, text.line, text.isQuiet) == ("new chat", "No message yet", true))
+        #expect(made.grid.accepts([try #require(ControlRoomSidebar.dragPayload(for: blank))], in: 1))
+        made.room.pick(.chat(Self.name("c1")))
+        #expect(made.room.picked == .chat(Self.name("c1")))
         say([.made("c1", tmuxSession: "x")], in: made)
         #expect(made.grid.grid.slot(of: there) != nil && made.grid.counts.total == 2 && made.others.notchPart != .none)
+        #expect(made.room.listParts.last?.chats.map(\.id) == part.chats.map(\.id) && made.room.listParts.last?.chats.first?.isBlank == false)
+        #expect(made.room.picked == .chat(Self.name("c1")))
         // In a pane, the picker says so.
         say([.blank("c2", tmuxSession: "x")], in: made)
         #expect(made.grid.counts.total == 2 && Set(picker()) == ["a"], "its own pane's is left out")
         made.grid.setLayout(.twoByTwo)
         #expect(made.grid.grid.slot(of: there) == 1)
+        made.room.isOpen = false
+    }
+
+    /// It opens as any other chat there.
+    @Test func aBlankChatOpensInAPane() async {
+        let made = await make(there: [.blank("c1", tmuxSession: "x")])
+        #expect(made.grid.grid.onScreen.isEmpty)
+        made.grid.openOtherMacsChat(Self.name("c1"))
+        #expect(made.grid.grid.onScreen == [Self.name("x")] && made.grid.mayAttach(Self.name("x")))
         made.room.isOpen = false
     }
 

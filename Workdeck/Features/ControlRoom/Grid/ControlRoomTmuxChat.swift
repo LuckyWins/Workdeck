@@ -18,7 +18,7 @@ nonisolated struct ControlRoomTmuxChat: Equatable, Sendable, CustomStringConvert
 
     /// What it reads as.
     var state: ControlRoomChatState { ControlRoomChatState(status, stop: stop) }
-    /// A blank one of another Mac: only the pane it is in shows it.
+    /// A blank one of another Mac: of the grid only the pane it is in shows it.
     var isForItsPaneOnly: Bool { isBlank && MacChatID.split(sessionName) != nil }
     /// Its agent has something under way, which ends with the terminal.
     var isAtWork: Bool { state == .live(.working) || state == .live(.compacting) }
@@ -39,7 +39,7 @@ nonisolated struct ControlRoomTmuxChat: Equatable, Sendable, CustomStringConvert
 
     /// Each tmux session's chat, blank ones included. A session with several (Codex's app-server runs every chat of a
     /// window) gives its newest by `lastEventAt`, on another Mac a blank one only when all are: it would hide the others, as
-    /// only its pane shows it. A session `sessionName` does not place is left out.
+    /// the grid passes over it. A session `sessionName` does not place is left out.
     static func bySession(
         _ sessions: [ClaudeSession],
         titles: [String: String],

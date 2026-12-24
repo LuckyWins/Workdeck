@@ -1377,7 +1377,7 @@ final class ControlRoomGridController {
         switch dialogs.open {
         case let .newChat(model): model.startingChat == baseName
         case let .limit(model): model.isMoving && model.chat.sessionID == baseName
-        case .welcome, .addMac, .removeMac, .renameMac, .ownGrid, nil: false
+        case .welcome, .addMac, .removeMac, .renameMac, .macHelp, .ownGrid, nil: false
         }
     }
 
@@ -1678,6 +1678,13 @@ final class ControlRoomGridController {
     func openRenameMac(_ id: MacID) -> Bool {
         guard let macs, macs.controller.macs.contains(where: { $0.id == id }) else { return false }
         return showMacCard { RenameMacModel(id, macs: macs.controller).map { .renameMac($0) } }
+    }
+
+    /// Opens the card of How to… under a Mac's heading; `false` as for Remove….
+    @discardableResult
+    func openMacHelp(_ id: MacID, _ note: ControlRoomMacNote) -> Bool {
+        guard let name = controlRoom.otherMacs?.name(of: id) else { return false }
+        return showMacCard { .macHelp(ControlRoomMacHelp(name: name, note: note)) }
     }
 
     /// Also from outside the window: it comes forward, or opens first and shows the card then. `card` is made only for one that
