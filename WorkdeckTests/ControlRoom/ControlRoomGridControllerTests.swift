@@ -302,6 +302,31 @@ struct ControlRoomGridControllerTests {
         room.isOpen = false
     }
 
+    @Test func aClickTakesNoPaneKeptForAnotherChat() async {
+        let (controller, room) = await make(chats: ["a": .idle, "c": .idle], grid: ControlRoomGrid(layout: .twoByOne, slots: ["a", nil], pinned: [0, 1]))
+        controller.toggleZoom(of: 1)
+        controller.focusHandled()
+        controller.reserve(.picked(1), for: "n")
+        let before = controller.grid
+        controller.clicked("c")
+        #expect(controller.grid == before && controller.focusRequest == nil)
+        room.isOpen = false
+    }
+
+    @Test func aClickAttachesADetachedPaneAgain() async {
+        let (controller, room) = await make(chats: ["a": .idle, "b": .idle], grid: ControlRoomGrid(layout: .twoByOne, slots: ["a", "b"], pinned: [0, 1]))
+        controller.clientEnded("b")
+        #expect(controller.endedClients == ["b"])
+        controller.clicked("b")
+        #expect(controller.endedClients.isEmpty && controller.focusRequest == 1 && controller.grid.session(in: 1) == "b")
+        // One that moves to another account has no terminal to attach to for a moment.
+        #expect(controller.beginMove(of: "a", in: 0, as: "a") == nil)
+        controller.clientEnded("a")
+        controller.clicked("a")
+        #expect(controller.endedClients == ["a"])
+        room.isOpen = false
+    }
+
     @Test func whatIsFoldedIsKept() async {
         let (controller, room) = await make()
         #expect(controller.foldedMacs.isEmpty)

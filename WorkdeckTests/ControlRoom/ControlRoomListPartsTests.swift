@@ -71,4 +71,15 @@ struct ControlRoomListPartsTests {
         let alone = ControlRoomListPart.parts(live: [chat("h")], macs: [])
         #expect(ControlRoomSidebar.picks(parts: alone, ended: [], showsEnded: false, folded: [""]) == [.everyone, .chat("h")])
     }
+
+    /// From a chat that was picked before its Mac was folded, ↑↓ go to what stands around its heading.
+    @Test func arrowsLeaveAFoldedPickByItsPlace() {
+        let all: [ControlRoomPick] = [.everyone, .chat("a"), .chat("b"), .chat("c"), .chat("d")]
+        let shown: [ControlRoomPick] = [.everyone, .chat("a"), .chat("d")]
+        #expect(ControlRoomSidebar.step(from: .chat("b"), by: 1, in: shown, of: all) == .chat("d"))
+        #expect(ControlRoomSidebar.step(from: .chat("c"), by: -1, in: shown, of: all) == .chat("a"))
+        // With nothing after it, it stays.
+        #expect(ControlRoomSidebar.step(from: .chat("c"), by: 1, in: [.everyone, .chat("a")], of: Array(all.dropLast())) == .chat("c"))
+        #expect(ControlRoomSidebar.step(from: .chat("gone"), by: 1, in: shown, of: all) == .chat("a"))
+    }
 }

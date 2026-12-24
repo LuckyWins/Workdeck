@@ -37,6 +37,8 @@ final class ControlRoomController {
     @ObservationIgnored var onTmuxChatsChange: (() -> Void)?
     /// Called after `otherMacChanged`, once `tmuxChats` has that Mac's chats as they are now.
     @ObservationIgnored var onOtherMacChange: ((MacID) -> Void)?
+    /// It was removed here; also while the window is closed.
+    @ObservationIgnored var onOtherMacGone: ((MacID) -> Void)?
 
     /// This Mac's: the feed, the field and all that acts on a chat know no other (other Macs spec §6).
     private(set) var live: [ControlRoomChat] = []
@@ -939,6 +941,7 @@ final class ControlRoomController {
 
     /// Something of an added Mac changed, or it is gone.
     func otherMacChanged(_ mac: MacID) {
+        if otherMacs?.name(of: mac) == nil { onOtherMacGone?(mac) }
         guard isOpen else { return }
         rebuildOtherMacs()
         onOtherMacChange?(mac)

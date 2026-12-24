@@ -217,6 +217,7 @@ final class ControlRoomGridController {
         controlRoom.onTmuxRead = { [weak self] in self?.tmuxWasRead() }
         controlRoom.onTmuxChatsChange = { [weak self] in self?.requestFill() }
         controlRoom.onOtherMacChange = { [weak self] in self?.otherMacChanged($0) }
+        controlRoom.onOtherMacGone = { [weak self] in self?.forgetFold(of: $0) }
         dialogs.isBlocked = { [weak self] in self?.showsCloseCard ?? false }
         dialogs.changing = { [weak self] change in
             guard let self else { return change() }
@@ -836,6 +837,7 @@ final class ControlRoomGridController {
 
     /// Asked for from outside, its row may be anywhere in the list.
     private func openAndReveal(_ id: String) {
+        unfold(partOf: id)
         openOtherMacsChat(id)
         if controlRoom.picked == .chat(id) { controlRoom.pickToReveal = .chat(id) }
     }
@@ -872,15 +874,25 @@ final class ControlRoomGridController {
         store.saveFoldedMacs(foldedMacs)
     }
 
+    /// The part of the list with this chat or tmux session: one asked for from elsewhere is there to see.
+    func unfold(partOf id: String) {
+        unfold(MacChatID.split(id)?.mac.text ?? "")
+    }
+
     func unfold(_ part: String) {
         if foldedMacs.contains(part) { toggleFold(part) }
+    }
+
+    /// A Mac was removed; with the last one the headings go, this Mac's too.
+    private func forgetFold(of mac: MacID) {
+        unfold(mac.text)
+        if controlRoom.otherMacs?.macs.isEmpty != false { unfold("") }
     }
 
     /// Panes of `mac`'s chats that are gone, but those with a last screen, which say "ended", and hidden ones, whose chat may only
     /// be between the two of a `/clear`; all of a Mac that was removed here.
     private func emptyGonePanes(of mac: MacID) {
         let isRemoved = controlRoom.otherMacs?.name(of: mac) == nil
-        if isRemoved { unfold(mac.text) }
         let kept = isRemoved ? [] : otherMacsPanes.union(seenThere.subtracting(grid.onScreen))
         let gone = grid.slots.compactMap { $0 }.filter { MacChatID.split($0)?.mac == mac && place(of: $0) == .gone && !kept.contains($0) }
         guard !gone.isEmpty else { return }
@@ -1335,6 +1347,7 @@ final class ControlRoomGridController {
     func show(session: String, isNew: Bool) -> Bool {
         if isNew, let kept = takeReservation(for: session) { return arrive(session, keptAs: kept) }
         guard open(session, isNew: isNew) else { return false }
+        if !isNew { unfold(partOf: session) }
         bringForward()
         return true
     }
@@ -1345,8 +1358,12 @@ final class ControlRoomGridController {
     func clicked(_ session: String) {
         guard controlRoom.isOpen, controlRoom.tmuxIsAvailable else { return }
         step {
+            if moves[session] != nil {
+                if let slot = grid.slot(of: session) { focus(slot) }
+                return
+            }
             if grid.slot(of: session) == nil {
-                guard moves[session] == nil, let zoomed = unreserved(zoomedSlot) else { return }
+                guard let zoomed = unreserved(zoomedSlot) else { return }
                 place(session, in: zoomed)
                 requestFill()
             }

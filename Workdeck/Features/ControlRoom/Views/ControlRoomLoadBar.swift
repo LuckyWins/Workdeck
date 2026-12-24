@@ -82,12 +82,15 @@ struct ControlRoomLoadItem: Identifiable, LoadUntold {
         }
     }
 
-    /// Picks the chat in the list, as a click there does, and gives its pane the keyboard, unless the zoom hides it; nothing
+    /// Picks the chat in the list, its Mac unfolded, and gives its pane the keyboard, unless the zoom hides it; nothing
     /// opens or moves. A chat that ended meanwhile is nowhere to go.
     static func go(to id: String, load: LoadModel, controller: ControlRoomController, grid: ControlRoomGridController) {
         guard controller.loadName(of: id) != nil else { return }
         load.closeList()
-        if controller.listedLive.contains(where: { $0.id == id }) { controller.filter.chat = id }
+        if controller.listedLive.contains(where: { $0.id == id }) {
+            grid.unfold(partOf: id)
+            controller.filter.chat = id
+        }
         if let slot = slot(of: id, controller: controller, grid: grid), grid.zoomedSlot == nil || grid.zoomedSlot == slot { grid.focus(slot) }
     }
 

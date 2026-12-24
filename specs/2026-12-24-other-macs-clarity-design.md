@@ -91,8 +91,8 @@ tmux and offered no way on; Remote Login had to be explained outside the app; an
   menu: Settings for this Mac; Try Now (when away), Rename, Remove for another.
 - What is folded is remembered over a restart, by the Mac's ID only, and forgotten with the Mac. With no other Mac there is no heading and
   nothing is folded.
-- ↑↓ pass over folded chats. Only the open list folds: the collapsed list, the panes, the notch and the counts do not change. A chat the
-  window is asked to show from outside unfolds its Mac *(my call)*.
+- ↑↓ pass over folded chats. Only the open list folds: the collapsed list, the panes, the notch and the counts do not change. A chat asked
+  for from outside the list (the notch, What runs) unfolds its Mac; ⌥N only goes to a pane *(my call)*.
 
 **One click in the list.** A click shows a chat where that breaks no layout; the feed follows it as before.
 - A pane is zoomed: a running chat shows zoomed at once and has the keyboard. In another pane already: the zoom goes there. In none: it takes

@@ -251,6 +251,9 @@ struct ControlRoomLoadBarTests {
             #expect(room.filter.chat == "review")
 
             // A program is nowhere to go, and neither is a chat that ended meanwhile.
+            grid.toggleFold("")
+            ControlRoomLoadItem.go(to: "review", load: load, controller: room, grid: grid)
+            #expect(grid.foldedMacs.isEmpty, "its row is there to see")
             room.filter.chat = nil
             try await openList(in: window, load)
             Views.click(at: try Self.row("Safari", in: window), in: window)

@@ -144,9 +144,6 @@ struct ControlRoomSidebar: View {
             .onChange(of: controller.pickToReveal, initial: true) {
                 guard let pick = controller.pickToReveal else { return }
                 controller.pickToReveal = nil
-                if case let .chat(id) = pick, let part = controller.listParts.first(where: { $0.chats.contains { $0.id == id } }) {
-                    grid?.unfold(part.id)
-                }
                 // Once the list has its rows: the window may only be opening.
                 Task { await reveal(pick, proxy) }
             }
@@ -235,16 +232,22 @@ struct ControlRoomSidebar: View {
         return [.everyone] + chats.map { .chat($0.id) }
     }
 
-    /// The pick `offset` rows from `pick`, held at both ends; a pick the list no longer shows steps from the top.
-    static func step(from pick: ControlRoomPick, by offset: Int, in picks: [ControlRoomPick]) -> ControlRoomPick {
+    /// The pick `offset` rows from `pick`, held at both ends; a pick the list no longer shows steps from the top, one folded
+    /// away to the next row of `all` that shows.
+    static func step(from pick: ControlRoomPick, by offset: Int, in picks: [ControlRoomPick], of all: [ControlRoomPick] = []) -> ControlRoomPick {
         guard !picks.isEmpty else { return pick }
+        if !picks.contains(pick), let place = all.firstIndex(of: pick) {
+            let way = offset > 0 ? Array(all[place...]) : all[...place].reversed()
+            return way.first(where: picks.contains) ?? pick
+        }
         let index = picks.firstIndex(of: pick) ?? 0
         return picks[min(max(index + offset, 0), picks.count - 1)]
     }
 
     private func move(by offset: Int, _ proxy: ScrollViewProxy) -> KeyPress.Result {
         let picks = Self.picks(parts: controller.listParts, ended: controller.ended, showsEnded: state.showsEnded, folded: folded)
-        let next = Self.step(from: controller.picked, by: offset, in: picks)
+        let all = Self.picks(parts: controller.listParts, ended: controller.ended, showsEnded: state.showsEnded)
+        let next = Self.step(from: controller.picked, by: offset, in: picks, of: all)
         controller.pick(next)
         Task { await reveal(next, proxy) }
         return .handled

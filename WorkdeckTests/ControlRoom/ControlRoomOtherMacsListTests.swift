@@ -384,8 +384,8 @@ struct ControlRoomOtherMacsListTests {
             #expect(made.grid.foldedMacs == [MacID.mini.text] && made.room.picked == .everyone)
             #expect(made.room.listParts[1].chats.count == 2, "its heading counts them")
             // Asked for from outside, its chat is there to see.
-            made.room.pick(.chat(Self.name("c2")))
-            made.room.pickToReveal = .chat(Self.name("c2"))
+            made.grid.showOtherMacsChat(Self.name("c1"))
+            #expect(made.grid.grid.slot(of: Self.name("c1")) != nil, "it has a pane, and its row shows all the same")
             await Views.expectSoon("not unfolded") { table.numberOfRows == all }
             #expect(made.grid.foldedMacs.isEmpty)
         }
@@ -398,6 +398,34 @@ struct ControlRoomOtherMacsListTests {
         made.others.update([])
         #expect(made.grid.foldedMacs.isEmpty)
         made.room.isOpen = false
+    }
+
+    @Test func whatIsAskedForUnfoldsItsMac() async throws {
+        let made = await make(there: [chat("c1"), chat("c2", tmux: "c2")])
+        for id in ["c1", "c2"] {
+            made.grid.toggleFold(MacID.mini.text)
+            made.grid.showOtherMacsChat(Self.name(id))
+            #expect(made.grid.foldedMacs.isEmpty, "\(id)")
+        }
+        made.grid.toggleFold("")
+        #expect(made.grid.show(session: "here", isNew: false) && made.grid.foldedMacs.isEmpty)
+        // One of another Mac leaves this one as it is.
+        made.grid.toggleFold("")
+        made.grid.showOtherMacsChat(Self.name("c1"))
+        #expect(made.grid.foldedMacs == [""])
+        made.room.isOpen = false
+    }
+
+    /// Removed in Settings or by the command, the window may be closed.
+    @Test func aRemovedMacIsForgottenBehindAClosedWindow() async {
+        let made = await make(open: false)
+        made.others.update([mac(), mac(.connected(since: fixedNow), .studio, "Mac Studio")])
+        for part in ["", MacID.mini.text, MacID.studio.text] { made.grid.toggleFold(part) }
+        made.others.update([mac(.connected(since: fixedNow), .studio, "Mac Studio")])
+        #expect(made.grid.foldedMacs == ["", MacID.studio.text])
+        // With the last one the headings go.
+        made.others.update([])
+        #expect(made.grid.foldedMacs.isEmpty && ControlRoomGridStore(defaults: defaults).loadFoldedMacs().isEmpty)
     }
 
     @Test func arrowsOpenNothing() async throws {
