@@ -202,7 +202,7 @@ struct CLIMacsTests {
         _ = await run(.remove(name: "Mac mini"))
         #expect(printed.out == """
             Mac mini will no longer see this Mac's chats.
-            Remove? [y/N] Its chats and limits leave this Mac. Chats there keep running.
+            Remove? [y/N] Its chats leave this Mac. Chats there keep running.
             Mac mini is offline, so this Mac's key stays there. Take it out there too, in Workdeck's Settings → Macs.
             Remove? [y/N] Removed.
 

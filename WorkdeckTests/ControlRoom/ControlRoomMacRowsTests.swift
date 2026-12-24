@@ -349,7 +349,7 @@ struct ControlRoomMacRowsTests {
             await Views.expectSoon { Views.shownCard(in: window) != nil }
             await ControlRoomHosting.poll(timeout: .milliseconds(100)) { false }
             let lines = try Self.cardLines(in: window)
-            for text in ["Remove Studio?", "Its chats and limits leave this Mac. Chats there keep running.", "Cancel", "Remove"] {
+            for text in ["Remove Studio?", "Its chats leave this Mac. Chats there keep running.", "Cancel", "Remove"] {
                 let isShown = lines.contains { $0.shows(text) }
                 #expect(isShown, "no \(text): \(lines.map(\.text))")
             }
@@ -377,7 +377,7 @@ struct ControlRoomMacRowsTests {
         })
         let model = try #require(RemoveMacModel(.studio, macs: macs.controller))
         #expect(!model.keyStays && ControlRoomText.removeMacMessage(keyStays: model.keyStays, isGone: model.isKeyGone)
-            == "Its chats and limits leave this Mac. Chats there keep running.")
+            == "Its chats leave this Mac. Chats there keep running.")
         let isDone = await model.remove()
         #expect(isDone && !model.keyStays && model.isKeyGone && macs.controller.macs.map(\.id) == [.mini])
         macs.controller.stop()
@@ -407,7 +407,7 @@ struct ControlRoomMacRowsTests {
             let lines = try Self.cardLines(in: window)
             #expect(lines.contains { $0.shows("Remove Studio?") })
             #expect(ControlRoomText.removeMacMessage(keyStays: studio.keyStays, isGone: studio.isKeyGone)
-                == "Its chats and limits leave this Mac, and this Mac's key is taken out there. Chats there keep running.")
+                == "Its chats leave this Mac, and this Mac's key is taken out there. Chats there keep running.")
             #expect(try !Self.showsWarning(in: window))
             Cards.return(in: window)
             await Views.expectSoon { studio.isRemoving }

@@ -217,8 +217,8 @@ struct CLIMacs {
     /// What removing it means, as the card and Settings say it.
     nonisolated static func removal(of row: MacsReport.Row) -> String {
         guard row.isSeen else { return "\(row.name) will no longer see this Mac's chats." }
-        if row.isConnected { return "Its chats and limits leave this Mac, and this Mac's key is taken out there. Chats there keep running." }
-        let leaves = "Its chats and limits leave this Mac. Chats there keep running."
+        if row.isConnected { return "Its chats leave this Mac, and this Mac's key is taken out there. Chats there keep running." }
+        let leaves = "Its chats leave this Mac. Chats there keep running."
         let isGone = row.state == MacsText.state(.offline(.removedThere, since: nil), now: Date())
         return isGone ? leaves : leaves + "\n" + MacsReport.keyStays(row.name)
     }

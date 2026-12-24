@@ -1176,7 +1176,7 @@ nonisolated extension ControlRoomText {
     /// `keyStays`: the Mac there cannot be asked to take this one's key out, or did not say that it did. `isGone`: it took
     /// the key out before.
     static func removeMacMessage(keyStays: Bool, isGone: Bool) -> String {
-        "Its chats and limits leave this Mac\(keyStays || isGone ? "." : ", and this Mac's key is taken out there.") Chats there keep running."
+        "Its chats leave this Mac\(keyStays || isGone ? "." : ", and this Mac's key is taken out there.") Chats there keep running."
     }
 
     static func removeMacKeyStays(_ mac: String) -> String {
